@@ -34,7 +34,7 @@ import settings as cfg
 import sources
 from util import is_num, read_json, write_json
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 PORT = 3838
 STATE_DIR = "/state"
 CONTROL_DIR = "/control"

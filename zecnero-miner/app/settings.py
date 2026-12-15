@@ -7,7 +7,7 @@ bewaard wordt of bij de miner terechtkomt.
 import address as addr
 from util import read_json, to_float, write_json
 
-THREADS_MIN, THREADS_MAX, THREADS_DEFAULT = 1, 8, 4
+THREADS_MIN, THREADS_MAX, THREADS_DEFAULT = 1, 12, 4
 
 DEFAULTS = {
     "address": "",

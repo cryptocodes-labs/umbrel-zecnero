@@ -11,6 +11,6 @@ services:
   miner:
     image: zecnero-miner-ci:test
     # Docker weigert een grens boven het aantal kernen van de machine, en de
-    # testcomputer heeft er minder dan 8. De echte grens (cpus: 8) wordt
+    # testcomputer heeft er minder dan 12. De echte grens (cpus: 12) wordt
     # bewaakt door tests/test_static.py.
     cpus: ${CI_CPUS}

@@ -13,7 +13,7 @@ class Meten(unittest.TestCase):
     def test_keuze_van_threads(self):
         self.assertEqual(meet.parse_threads("2,4,6"), [2, 4, 6])
         self.assertEqual(meet.parse_threads(" 8 , 1,1"), [8, 1])
-        for bad in ("", "0", "9", "2,x", "-1", "2;4", "1.5"):
+        for bad in ("", "0", "13", "2,x", "-1", "2;4", "1.5"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 meet.parse_threads(bad)
 

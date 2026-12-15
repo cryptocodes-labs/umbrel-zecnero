@@ -15,7 +15,7 @@ services:
       APP_PORT: 3838
 
   web:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.1@sha256:575913797d963ba41fdf51ffd434753c0a54c944b3552db6db46ad56fd6a633d
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.2
     command: ["python3", "-I", "-u", "/app/server.py"]
     restart: on-failure
     stop_grace_period: 20s
@@ -39,7 +39,7 @@ services:
       - ${APP_DATA_DIR}/data/status:/status:ro
 
   miner:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.1@sha256:575913797d963ba41fdf51ffd434753c0a54c944b3552db6db46ad56fd6a633d
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.2
     command: ["python3", "-I", "-u", "/app/minerd.py"]
     restart: on-failure
     stop_grace_period: 30s
@@ -55,14 +55,14 @@ services:
     # Ondergeschikt aan de rest van de Umbrel:
     # - cpu_shares 2 is het laagste gewicht dat Docker kent (standaard 1024):
     #   zodra iets anders de processor wil, krijgt dat vrijwel alles.
-    # - cpus 8 is het harde plafond en hoort bij het maximum van de instelling
-    #   (8 threads). Het echte aantal regelt de bewaker: hij pint de miner vast
+    # - cpus 12 is het harde plafond en hoort bij het maximum van de instelling
+    #   (12 threads). Het echte aantal regelt de bewaker: hij pint de miner vast
     #   op precies zoveel processorkernen als jij instelt (standaard 4) en
     #   start hem met nice 19 en SCHED_IDLE. Een compose-bestand kan een
     #   instelling uit het dashboard niet volgen, vandaar deze twee lagen.
     # - 6 GB geheugen, zonder swap erbij. RandomX gebruikt ruim 2 GB.
     cpu_shares: 2
-    cpus: 8
+    cpus: 12
     mem_limit: 6g
     memswap_limit: 6g
     ulimits:

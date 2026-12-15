@@ -88,7 +88,7 @@ class NietZomaarStarten(Basis):
             json.dumps({**good, "address": self.addr[:-1] + ("q" if self.addr[-1] != "q" else "p")}),
             json.dumps({**good, "address": "N1JtAbcdefghijkLmnopqrstuvwxyz12xVcg"}),
             json.dumps({**good, "pool": "-o evil:1"}), json.dumps({**good, "pool": "host:1 --donate-level=5"}),
-            json.dumps({**good, "threads": 9}), json.dumps({**good, "threads": 0}),
+            json.dumps({**good, "threads": 13}), json.dumps({**good, "threads": 0}),
             json.dumps({**good, "threads": "4"}), json.dumps({**good, "threads": True}),
             json.dumps({**good, "tls": "ja"}), json.dumps({**good, "fingerprint": "--tls-gen=x"}),
             json.dumps({**good, "run": "true"}), json.dumps({**good, "run": 1}),

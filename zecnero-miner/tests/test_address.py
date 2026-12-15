@@ -116,12 +116,12 @@ class Instellingen(unittest.TestCase):
         self.assertTrue(d["pool_tls"])
         self.assertEqual(d["address"], "")
 
-    def test_threads_1_tot_8(self):
-        for n in (1, 4, 8, "6"):
+    def test_threads_1_tot_12(self):
+        for n in (1, 4, 8, 12, "6"):
             s, e = cfg.clean({"threads": n})
             self.assertEqual(e, {})
             self.assertEqual(s["threads"], int(n))
-        for n in (0, 9, -1, 2.5, "veel", None, True):
+        for n in (0, 13, -1, 2.5, "veel", None, True):
             s, e = cfg.clean({"threads": n})
             self.assertIn("threads", e, repr(n))
             self.assertEqual(s["threads"], 4)

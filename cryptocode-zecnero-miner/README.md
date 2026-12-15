@@ -31,7 +31,7 @@ niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
   klikt. Je keuze (gestart of gestopt) blijft bewaard na een herstart.
 - **Eerste 15 minuten na het opstarten van de Umbrel doet hij niets**, zodat
   je andere apps eerst op gang komen.
-- **Standaard 4 threads**, instelbaar van 1 tot 8.
+- **Standaard 4 threads**, instelbaar van 1 tot 12.
 - **Laagste prioriteit**: XMRig `cpu-priority 0`, `nice 19`, `SCHED_IDLE` en
   het laagste Docker-gewicht (`cpu_shares: 2`). Zodra iets anders de processor
   wil, krijgt dat voorrang.
@@ -45,7 +45,7 @@ niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
 Een Umbrel-app kan de Docker-grens `cpus` niet laten meebewegen met een
 instelling in het dashboard. Daarom twee lagen:
 
-1. `cpus: 8` in `docker-compose.yml` is het harde plafond (het maximum van de
+1. `cpus: 12` in `docker-compose.yml` is het harde plafond (het maximum van de
    instelling).
 2. De bewaker in de container start de miner met precies zoveel threads als
    jij instelt en pint hem vast op evenveel processorkernen, zo veel mogelijk
@@ -54,9 +54,13 @@ instelling in het dashboard. Daarom twee lagen:
 
 Eerlijk: laag 2 is een afspraak die de miner zelf zou kunnen verbreken, want
 hij draait in dezelfde container als de bewaker. Wat Docker hard afdwingt is
-laag 1 (hooguit 8), het laagste gewicht (`cpu_shares: 2`) en de geheugengrens.
+laag 1 (hooguit 12), het laagste gewicht (`cpu_shares: 2`) en de geheugengrens.
 Wil je een hard plafond van 4, zet dan `cpus: 4` in `docker-compose.yml` en
-stel niet meer dan 4 threads in.
+stel niet meer dan 4 threads in. Heeft een computer minder dan 12 threads, dan
+weigert Docker `cpus: 12`; verlaag het getal daar naar het aantal dat hij heeft.
+
+Meer threads is niet altijd sneller. Boven het aantal echte kernen (6 op een
+Ryzen 5 7430U) delen threads een kern, het snelle geheugen en het vermogen.
 
 ### Stroom en Krakpot
 
@@ -186,7 +190,7 @@ Zet de miner in het dashboard eerst op **Stop**. Daarna op de Umbrel:
 sudo docker exec -it cryptocode-zecnero-miner_miner_1 python3 -I /app/meet.py
 ```
 
-Dat meet 1 tot en met 8 threads, elk ongeveer 3 minuten, met het algoritme
+Dat meet 1 tot en met 12 threads, elk ongeveer 3 minuten, met het algoritme
 van Zecnero (`rx/zecnero2`), op dezelfde laagste prioriteit en dezelfde kernen
 als het echte minen. Er wordt niets ingestuurd
 en er gaat geen verbinding naar buiten. Alleen een paar aantallen meten:

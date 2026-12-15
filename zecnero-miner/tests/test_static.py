@@ -235,7 +235,7 @@ class Leesmij(unittest.TestCase):
         for text in ("schatting", "Krakpot", "15 tot 25 watt", "vm.nr_hugepages=1280", "2,5 GB",
                      "vm.nr_hugepages=0", "Public", "versienummer", "stoppen en daarna starten",
                      "app-data/cryptocode-zecnero-miner", "meet.py", "cryptocode-zecnero-miner_miner_1",
-                     "seed", "audit", "Dunne markt", "cpus: 8", "ghcr.io/cryptocodes-labs"):
+                     "seed", "audit", "Dunne markt", "cpus: 12", "ghcr.io/cryptocodes-labs"):
             self.assertIn(text, README, text)
 
     def test_app_zet_huge_pages_niet_zelf_aan(self):

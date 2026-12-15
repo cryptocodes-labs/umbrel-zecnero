@@ -531,7 +531,7 @@ class Web(Basis):
         port = self.serve(a)
         r, raw = self.call(port, "POST", "/api/settings", {"address": self.addr, "threads": "3"}, self.OK)
         self.assertEqual(r.status, 200, raw)
-        r, raw = self.call(port, "POST", "/api/settings", {"threads": 12}, self.OK)
+        r, raw = self.call(port, "POST", "/api/settings", {"threads": 13}, self.OK)
         self.assertEqual(r.status, 400)
         self.assertIn("threads", json.loads(raw)["errors"])
         r, _ = self.call(port, "POST", "/api/start", {}, self.OK)

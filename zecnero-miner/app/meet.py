@@ -5,7 +5,7 @@ Gebruik op de Umbrel (de miner moet in het dashboard op Stop staan):
 
     sudo docker exec -it cryptocode-zecnero-miner_miner_1 python3 -I /app/meet.py
 
-Standaard 1 tot en met 8 threads; een eigen keuze kan met bijvoorbeeld
+Standaard 1 tot en met 12 threads; een eigen keuze kan met bijvoorbeeld
 `--threads 2,4,6`. Per aantal threads duurt het ongeveer 3 minuten: eerst bouwt
 de miner het rekengeheugen op, daarna meten we 60 seconden. De meting draait op
 dezelfde laagste prioriteit en dezelfde kernen als het echte minen, dus je ziet

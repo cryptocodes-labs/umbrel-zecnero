@@ -69,7 +69,7 @@ def main():
     sh("rsync", "--archive", "--exclude", ".gitkeep", APP + "/", data + "/")
     sh("sudo", "chown", "-R", "1000:1000", data)
     sh("sudo", "chmod", "755", data)             # de runner moet het compose-bestand nog kunnen lezen
-    cpus = min(8, os.cpu_count() or 1)
+    cpus = min(12, os.cpu_count() or 1)
     env = dict(os.environ, APP_DATA_DIR=data, CI_CPUS=str(cpus))
     compose = ["docker", "compose", "-p", PROJECT, "-f", os.path.join(data, "docker-compose.yml"),
                "-f", os.path.join(CI, "compose.ci.yml")]
