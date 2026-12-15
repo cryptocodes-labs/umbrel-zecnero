@@ -65,6 +65,17 @@ Krakpot tegelijk op de GPU, dan gaan beide langzamer en klopt het ingevulde
 extra vermogen (standaard 12 watt) minder goed. Meet het liefst zelf met een
 stekkermeter en vul dat getal in.
 
+## Warmtebeveiliging
+
+Elke 5 seconden leest het dashboard de temperatuur van de processor (sensor
+`k10temp`).
+
+- 88 °C of meer, 30 seconden achter elkaar: de miner pauzeert. Bij 95 °C meteen.
+- Onder 75 °C gaat hij vanzelf verder, op zijn vroegst na 5 minuten.
+- Start zet deze pauze niet opzij; Stop werkt altijd.
+- Is de sensor niet te lezen, dan werkt de beveiliging niet. Het dashboard zegt
+  dat dan.
+
 ## Winstbewaker
 
 Elk uur:

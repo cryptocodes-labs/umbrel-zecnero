@@ -7,6 +7,7 @@
   map alleen lezen.
 - Leest de samenvatting van de miner uit /status (alleen-lezen).
 - Rekent elk uur uit of minen nog uit kan en pauzeert als dat te lang niet zo is.
+- Meet elke 5 seconden de processortemperatuur en pauzeert als die te hoog is.
 
 Deze container bevat geen sleutels en vraagt er nooit om. Er zit geen verkoop-
 of handelsfunctie in.
@@ -27,12 +28,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # nodig met pyt
 import address as addr
 import control
 import guard
+import heat
 import profit
 import settings as cfg
 import sources
 from util import is_num, read_json, write_json
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 PORT = 3838
 STATE_DIR = "/state"
 CONTROL_DIR = "/control"
@@ -41,6 +43,7 @@ CHECK_EVERY_S = 3600
 FIRST_CHECK_AFTER_S = 30
 REFRESH_MIN_GAP_S = 60
 OBSERVE_EVERY_S = 5
+HEAT_EVERY_S = 5
 STATUS_STALE_S = 30
 MAX_BODY = 16_000
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -167,6 +170,7 @@ class App:
         self.guard = guard.sanitize(st.get("guard"))
         self.last_hs = st["last_hs"] if is_num(st.get("last_hs")) and st["last_hs"] > 0 else None
         self.last_hs_ts = st["last_hs_ts"] if is_num(st.get("last_hs_ts")) else None
+        self.heat = heat.new_state()
         self.check = None
         self.pool_account = None
         self.last_check_started = 0.0
@@ -180,7 +184,8 @@ class App:
 
     # ---------------------------------------------------------- toestand
     def effective_run(self) -> bool:
-        return bool(self.armed and not self.guard["paused"] and self.settings["address"])
+        return bool(self.armed and not self.guard["paused"] and not self.heat["paused"]
+                    and self.settings["address"])
 
     def desired_reason(self) -> str:
         if not self.settings["address"]:
@@ -189,7 +194,7 @@ class App:
             return "Gestopt. Klik op Start om te minen."
         if self.guard["paused"]:
             return self.guard["reason"] or "Gepauzeerd door de winstbewaker."
-        return ""
+        return heat.reason(self.heat)
 
     def push_desired(self):
         try:
@@ -215,6 +220,8 @@ class App:
             self.guard = guard.manual_start(self.guard)
             self.save_state()
             self.push_desired()
+            if self.heat["paused"]:            # Start zet de warmtebeveiliging niet opzij
+                return True, heat.reason(self.heat)
             return True, "Gestart. Na het opstarten van de Umbrel wacht de miner eerst 15 minuten."
 
     def stop(self):
@@ -264,6 +271,32 @@ class App:
             if now - self.last_hs_saved >= 600:
                 self.last_hs_saved = now
                 self.save_state()
+
+    # -------------------------------------------------- warmtebeveiliging
+    def heat_tick(self):
+        """Eén meting. Geeft 'pause', 'resume' of None."""
+        temp = self.temp_fn()
+        with self.lock:
+            ran = self.effective_run()
+            self.heat, event = heat.step(self.heat, temp, self.clock())
+            # Mislukte het wegschrijven van de pauze, probeer het dan elke ronde opnieuw.
+            if event or (self.heat["paused"] and self.write_error):
+                self.push_desired()
+            topic = self.settings["ntfy_topic"]
+        if event == "pause" and ran and topic:
+            self.notify(topic, "Zecnero Miner gepauzeerd",
+                        f"De processor is te warm ({temp:.0f} graden). Het minen gaat vanzelf verder "
+                        f"onder {heat.RESUME_C:.0f} graden.")
+        return event
+
+    def heat_loop(self, stop_event):
+        """Eigen lus: een trage bron van buiten mag deze controle niet ophouden."""
+        while not stop_event.is_set():
+            try:
+                self.heat_tick()
+            except Exception:
+                pass
+            stop_event.wait(HEAT_EVERY_S)
 
     # ------------------------------------------------------ winstbewaker
     def run_check(self):
@@ -407,9 +440,12 @@ class App:
     def status(self):
         now = self.clock()
         st, stale = self.miner_status(now)
+        temp = self.temp_fn()
         with self.lock:
             s = self.settings
             notes = []
+            if temp is None:
+                notes.append("De processortemperatuur is niet te lezen: de warmtebeveiliging werkt nu niet.")
             if self.write_error:
                 notes.append(self.write_error)
             if st is None:
@@ -424,6 +460,8 @@ class App:
                 shown = "GEPAUZEERD"
             elif not self.armed or not s["address"]:
                 shown = "GESTOPT"
+            elif self.heat["paused"]:
+                shown = "GEPAUZEERD"
             elif st is None or stale:
                 shown = "ONBEKEND"
             else:
@@ -452,7 +490,8 @@ class App:
                 "check": self.check,
                 "pool_account": self.pool_account,
                 "last_hs": self.last_hs, "last_hs_ts": self.last_hs_ts,
-                "cpu_temp_c": self.temp_fn(),
+                "cpu_temp_c": temp,
+                "heat": {"paused": self.heat["paused"], "limit_c": heat.LIMIT_C, "resume_c": heat.RESUME_C},
                 "notes": notes,
             }
 
@@ -544,6 +583,7 @@ def main():
     app = App()
     stop = threading.Event()
     threading.Thread(target=app.loop, args=(stop,), daemon=True).start()
+    threading.Thread(target=app.heat_loop, args=(stop,), daemon=True).start()
     httpd = ThreadingHTTPServer(("", PORT), make_handler(app))
     httpd.daemon_threads = True
 

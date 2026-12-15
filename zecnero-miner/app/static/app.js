@@ -115,6 +115,9 @@ function render(d) {
   set("pool", (m && m.pool) || d.settings.pool);
   set("minerver", (d.miner && (d.miner.miner_version || d.miner.miner_version_error)) || "–");
   set("temp", typeof d.cpu_temp_c === "number" ? num(d.cpu_temp_c, 1) + " °C" : "niet te lezen");
+  const h = d.heat;
+  set("heat", !h ? "–" : typeof d.cpu_temp_c !== "number" ? "werkt nu niet" :
+    h.paused ? "Gepauzeerd tot onder " + num(h.resume_c, 0) + " °C" : "Pauzeert bij " + num(h.limit_c, 0) + " °C");
 
   const c = d.check;
   const e = c && c.estimate;

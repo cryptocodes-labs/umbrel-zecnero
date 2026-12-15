@@ -2,7 +2,7 @@ manifestVersion: 1
 id: cryptocode-zecnero-miner
 category: crypto
 name: Zecnero Miner
-version: "1.0.0"
+version: "1.0.1"
 tagline: ZMR minen op de processor, ondergeschikt aan je nodes, met winstbewaker
 icon: https://raw.githubusercontent.com/cryptocodes-labs/umbrel-zecnero/master/cryptocode-zecnero-miner/icon.svg
 description: >-
@@ -21,6 +21,10 @@ description: >-
   je waarom. Alle bedragen zijn een schatting, geen belofte.
 
 
+  Warmtebeveiliging: wordt de processor 88 °C, dan pauzeert de miner. Onder
+  75 °C gaat hij vanzelf verder.
+
+
   Eerlijk over de risico's: Zecnero is een nieuwe munt van één anonieme
   ontwikkelaar, zonder onafhankelijke audit en met een dunne markt. De miner is
   zelf uit de openbare broncode gebouwd (zonder dev fee) en draait afgeschermd:
@@ -32,7 +36,8 @@ description: >-
   De app vraagt nooit om een seed of private key en kan niets verkopen of
   verhandelen.
 releaseNotes: >-
-  Eerste versie.
+  Warmtebeveiliging: de miner pauzeert als de processor 30 seconden lang 88 °C
+  of warmer is (bij 95 °C meteen) en gaat vanzelf verder onder 75 °C.
 developer: Cryptocodes
 website: https://cryptocodes.eu
 dependencies: []
