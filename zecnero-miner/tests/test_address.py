@@ -159,5 +159,56 @@ class Instellingen(unittest.TestCase):
         self.assertEqual(s["pool_fingerprint"], "")
 
 
+
+class UnifiedAddress(unittest.TestCase):
+    """ZIP 316: F4Jumble en het uitpakken van een unified address, tegen de
+    officiële testvectoren van Zcash (zcash-test-vectors)."""
+
+    def setUp(self):
+        self.v = helpers.fixture("zip316_vectors.json")
+
+    def test_f4jumble_vectoren(self):
+        for normal, jumbled in self.v["f4jumble"]:
+            self.assertEqual(address.f4jumble(bytes.fromhex(normal)).hex(), jumbled)
+            self.assertEqual(address.f4jumble_inv(bytes.fromhex(jumbled)).hex(), normal)
+
+    def test_unified_address_vectoren(self):
+        head = [h.strip() for h in self.v["ua_header"].split(",")]
+        self.assertGreaterEqual(len(self.v["ua"]), 5)
+        for row in self.v["ua"]:
+            r = dict(zip(head, row))
+            got = address.ua_receivers(r["unified_addr"], hrp="u")
+            want = {}
+            for key, tc in (("p2pkh_bytes", 0), ("p2sh_bytes", 1), ("sapling_raw_addr", 2), ("orchard_raw_addr", 3)):
+                if r[key]:
+                    want[tc] = bytes.fromhex(r[key])
+            if r["unknown_typecode"] is not None:
+                want[r["unknown_typecode"]] = bytes.fromhex(r["unknown_bytes"])
+            self.assertEqual(got, want)
+            self.assertEqual(address.ua_encode(want, "u"), r["unified_addr"])
+
+    def test_orchard_adres_mag_solo(self):
+        a = helpers.orchard_address()
+        self.assertTrue(a.startswith("nu1"))
+        self.assertTrue(address.has_orchard_receiver(a))
+        self.assertEqual(address.validate_solo_address(a), (True, a))
+
+    def test_adres_zonder_orchard_mag_niet_solo(self):
+        r = helpers.fixture("zip316_vectors.json")["ua"][0]
+        sapling_only = address.ua_encode({2: bytes.fromhex(r[2])}, "nu")
+        self.assertTrue(address.validate_address(sapling_only)[0])
+        ok, msg = address.validate_solo_address(sapling_only)
+        self.assertFalse(ok)
+        self.assertIn("Orchard", msg)
+        # Een willekeurig adres met een kloppende controlesom is geen echt unified address.
+        self.assertFalse(address.validate_solo_address(helpers.fake_address())[0])
+
+    def test_kapotte_adressen(self):
+        a = helpers.orchard_address()
+        for bad in (a.upper(), a[:-1] + ("q" if a[-1] != "q" else "p"), helpers.orchard_address("nuregtest"), ""):
+            with self.assertRaises(ValueError):
+                address.ua_receivers(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

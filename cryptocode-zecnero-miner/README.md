@@ -103,15 +103,84 @@ Elk uur:
 - Is er geen prijs of geen netwerkcijfer, dan rekent de bewaker niet en
   pauzeert hij ook niet: onbekend telt niet als verlies.
 
+## Solo met eigen node (optioneel)
+
+Standaard mint de app via de pool. In het dashboard kun je bij Instellingen de
+stand op **Solo met eigen node** zetten. Wat er dan gebeurt:
+
+1. De container `node` start `zecnerod`, een eigen Zecnero-node, en haalt de
+   keten binnen. De node betaalt een gevonden blok rechtstreeks uit naar jouw
+   adres. Daarvoor moet het adres een **Orchard-ontvanger** hebben; een gewoon
+   `nu1…`-adres uit de Zecnero-wallet heeft dat. De app controleert dit.
+2. Pas als de node bij is, genoeg verbindingen heeft, hetzelfde laatste blok
+   ziet als explorer.zecnero.org (als die bereikbaar is) en de brug
+   (`zecnero-bridge`) een proefblok kan samenstellen dat de node goedkeurt,
+   start de brug. De miner mint dan via de brug op je eigen node.
+3. Gaat er iets mis (node achter, te weinig verbindingen, ander blok dan de
+   explorer, brug valt om), dan stopt de brug en mint de miner vanzelf via de
+   pool verder. Zodra alles weer klopt, gaat hij terug naar de eigen node.
+
+**Wat solo betekent:**
+
+- **Geluk in plaats van een gemiddelde.** Vind je een blok, dan krijg je het
+  hele blok (ongeveer 6 ZMR) zonder poolfee. Vind je niets, dan krijg je
+  niets. Gemiddeld komt het op hetzelfde neer als de pool, min de poolfee, maar
+  je kunt weken niets vinden. Het dashboard toont de kans per dag en hoe vaak
+  je gemiddeld een blok vindt; dat is een schatting die meeloopt met de
+  hashrate van het netwerk.
+- **Reken pas op een gevonden blok na 100 bevestigingen** (ongeveer 2 uur).
+  Tot dan kan een ander blok het nog verdringen. Het dashboard volgt elk
+  gevonden blok: ingediend, in de keten, rijp (100 bevestigingen), of verweesd
+  (een ander blok won). De uitbetaling is afgeschermd (Orchard): de
+  explorer kan niet laten zien naar wie die gaat. Je ziet het in je wallet.
+- **De eigen node is ook code van een derde.** zecnerod en zecnero-bridge komen
+  van dezelfde anonieme ontwikkelaar, zonder audit. Ze worden net als de miner
+  zelf gebouwd uit de broncode, op de commits die de ondertekende release
+  `mainnet-v1.0.0` noemt, en draaien net zo afgeschermd.
+- **Geheugen en processor.** De node mag maximaal 2 kernen en 3 GB geheugen
+  gebruiken, met gewoon gewicht (hij moet op tijd nieuw werk maken), en draait
+  met nice 10: onder je andere apps, boven de miner. Met de miner (6 GB) erbij
+  kan de app samen tot 9 GB gebruiken.
+- **Schijf.** De keten staat in `data/node` van de app. Hoe groot die wordt is
+  niet gemeten; de keten is nog jong en dus klein, en groeit mee. Ze zit niet in
+  de Umbrel-back-up: ze is altijd opnieuw op te halen.
+- **De node blijft aan zolang de stand op solo staat**, ook als de miner
+  gestopt of gepauzeerd is. Zo hoeft hij na een pauze niet in te halen. Zet de
+  stand terug op pool om de node te stoppen.
+- **Einde ondersteuning.** zecnerod 1.0.0 stopt vanzelf bij blok 120.960,
+  ongeveer eind maart 2027 (de ontwikkelaar dwingt zo updates af). Het dashboard
+  waarschuwt twee weken van tevoren. Daarvoor is een nieuwe versie van deze app
+  nodig; tot dan mint de miner gewoon via de pool.
+- **De brug heeft geen wachtwoord.** Hij is niet van buiten de Umbrel te
+  bereiken, wel door andere apps op het interne Docker-netwerk. Wie daarop
+  mint, mint voor jouw adres; de brug accepteert maximaal 4 verbindingen. De
+  RPC van de node (met wachtwoord) luistert alleen binnen de eigen container.
+
+**Bijwerken vanaf 1.0.x:** een update van Umbrel maakt de nieuwe map
+`data/node` niet zelf aan. Dan maakt Docker hem aan als root en kan de node er
+niet in schrijven; het dashboard meldt dat. Maak hem in dat geval één keer aan
+(in een terminal op de Umbrel, vraagt je wachtwoord):
+
+```bash
+sudo mkdir -p ~/umbrel/app-data/cryptocode-zecnero-miner/data/node
+```
+
+```bash
+sudo chown 1000:1000 ~/umbrel/app-data/cryptocode-zecnero-miner/data/node
+```
+
+Daarna de app stoppen en weer starten.
+
 ## Afscherming
 
 | Maatregel | Hoe |
 | --- | --- |
 | Zelf gebouwd | Uit de openbare broncode op gitlab.com/zecnero, op één vaste commit. De bouwstraat controleert de handtekening van de officiële release en dat die dezelfde commit noemt. |
 | Geen beheerrechten | Niet privileged, `cap_drop: ALL`, `no-new-privileges`, gebruiker 1000 (niet root). |
-| Alleen-lezen | `read_only: true`; alleen `/tmp` (16 MB, in het geheugen) is beschrijfbaar. |
+| Alleen-lezen | `read_only: true`; alleen `/tmp` (16 MB, bij de node 256 MB, in het geheugen) is beschrijfbaar. |
 | Geen toegang tot de host | Geen host-netwerk, geen devices, geen docker-socket, geen host-mappen. Alleen de eigen app-data. |
-| Miner gescheiden van het dashboard | Twee containers. De miner kan de opdrachten alleen lezen en alleen zijn eigen status schrijven. Je instellingen staan in een map die de miner niet ziet. |
+| Miner gescheiden van het dashboard | Drie containers. De miner en de node kunnen de opdrachten alleen lezen en alleen hun eigen status schrijven. Je instellingen staan in een map die zij niet zien. |
+| Eigen node (alleen solo) | Zelfde afscherming als de miner. Instellingen en RPC-wachtwoord staan alleen in het geheugen van de container en worden bij elke start opnieuw gemaakt; de ingebouwde miner van de node is uit en niet meegebouwd. |
 | Geen MSR-aanpassing | Uitgezet bij het bouwen (`WITH_MSR=OFF`) en bij het starten (`--randomx-wrmsr=-1`). Geen host-sysctl's. |
 | XMRig-API alleen intern | Luistert op 127.0.0.1 in de miner-container, met een willekeurige toegangscode. Geen poort gepubliceerd. |
 | Knoppen alleen via je Umbrel-login | Start, Stop en instellingen werken alleen via de Umbrel-proxy, niet vanuit andere apps. |
@@ -122,7 +191,8 @@ andere Umbrel-apps en heeft internet nodig voor de pool. Hij kan dus proberen
 andere apps op het netwerk aan te spreken, net als elke andere Umbrel-app. Een
 kernel-lek waarmee code uit een container breekt, houdt dit ook niet tegen.
 De miner kan ook zijn eigen statusmap volschrijven en zo schijfruimte van je
-Umbrel opmaken; daar zit geen grens op.
+Umbrel opmaken; daar zit geen grens op. Hetzelfde geldt voor de node en de map
+`data/node`.
 
 ## Huge pages (optioneel, jouw keuze)
 
@@ -211,17 +281,26 @@ Getest in de bouwstraat (GitHub Actions), bij elke wijziging:
   toestand, en het lezen van de bronnen met echte en kapotte antwoorden;
 - de containers: het dashboard antwoordt, de miner start niet zonder adres en
   niet zonder Start, alles draait als gewone gebruiker met een alleen-lezen
-  bestandssysteem en zonder beheerrechten.
+  bestandssysteem en zonder beheerrechten;
+- de eigen node: de node-bewaker met een nep-node (inhalen, controles, brug aan
+  en uit, gevonden blokken volgen), de adrescontrole tegen de officiële
+  testvectoren van Zcash, en in de container een proef op regtest: een eigen
+  proefketen zonder verbinding met wie dan ook, waarop de brug één blok
+  samenstelt dat naar een Orchard-adres uitbetaalt en de node dat goedkeurt.
+  Dat blok wordt niet doorgerekend.
 
 **De miner mint nooit in de bouwstraat** (GitHub verbiedt dat). Daar wordt
 alleen het versienummer opgevraagd en een proefstart gedaan die stopt vóór het
-rekenen.
+rekenen. De eigen node wordt daar nooit op het hoofdnet gestart.
 
 Niet getest of niet te bewijzen:
 
 - of de code van de miner zelf te vertrouwen is;
 - de werkelijke hashrate, het stroomverbruik en het geheugengebruik op jouw
   Umbrel (meet dat zelf met het commando hierboven);
+- de eigen node op het echte netwerk: hoe lang inhalen duurt, hoeveel schijf en
+  geheugen hij gebruikt, en of een echt gevonden blok goed doorkomt. Dat zie je
+  pas op je Umbrel;
 - of de pool, de explorer en NoirTrade hun gegevens in dezelfde vorm blijven
   aanbieden. Verandert die vorm, dan toont de app "niet bruikbaar" en rekent
   hij niet verder, in plaats van met verkeerde cijfers te rekenen.
@@ -233,3 +312,11 @@ versie 3, ongewijzigd gebouwd uit:
 https://gitlab.com/zecnero/xmrig-zecnero, commit
 `c0c92364c96a261e087752a66787feb4445cf0e1`. Hoe het gebouwd wordt staat in
 `zecnero-miner/Dockerfile`.
+
+Voor de solo-stand bevat het image ook `zecnerod` (een afsplitsing van Zebra)
+en `zecnero-bridge`, beide onder MIT of Apache 2.0, ongewijzigd gebouwd uit
+https://gitlab.com/zecnero/zecnerod, commit
+`e5301a84218ff293fc4a1b89056e58bb61963d7c`, en
+https://gitlab.com/zecnero/zecnero-bridge, commit
+`5d6a69a121c1e87a803c74cf307b69395f9a666a`. Hoe ze gebouwd worden staat in
+`zecnero-node/Dockerfile`.

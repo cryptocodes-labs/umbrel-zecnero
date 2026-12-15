@@ -28,6 +28,13 @@ def fake_address(seed=3):
     return address.bech32m_encode("nu", [(i * 7 + seed) % 32 for i in range(98)])
 
 
+def orchard_address(hrp="nu"):
+    """Een geldig unified address met alleen een Orchard-ontvanger, uit de
+    officiële testvectoren van Zcash (zcash-test-vectors, orchard_key_components)."""
+    raw = bytes.fromhex(fixture("regtest_orchard.json")["orchard_raw_addr"])
+    return address.ua_encode({address.TYPECODE_ORCHARD: raw}, hrp)
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

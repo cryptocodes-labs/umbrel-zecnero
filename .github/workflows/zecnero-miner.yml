@@ -5,7 +5,9 @@ name: zecnero-miner
 #                 bewaren, bronnen) met een nep-miner
 #   2. herkomst   de ondertekende release van de ontwikkelaar noemt dezelfde
 #                 commit als die wij bouwen
-#   3. container  image bouwen uit de broncode en de afscherming controleren
+#   3. container  image bouwen uit de broncode en de afscherming controleren;
+#                 de eigen node alleen: versie, instellingen en een proef op
+#                 regtest (eigen proefketen, niets doorgerekend)
 #   4. image      pas als alles groen is, en alleen vanaf master: naar ghcr.io
 #
 # DE MINER MINT HIER NOOIT. GitHub verbiedt minen in Actions. We vragen alleen
@@ -60,12 +62,24 @@ jobs:
     needs: [test, herkomst]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Alleen lezen uit het register: het image met de eigen node (zecnero-node-bin,
+    # gebouwd door zecnero-node.yml) ophalen.
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Image bouwen uit de broncode (vraagt alleen --version op)
-        run: docker build --platform linux/amd64 -t zecnero-miner-ci:test zecnero-miner
+        run: |
+          docker build --platform linux/amd64 -t zecnero-miner-ci:test zecnero-miner
+          docker logout ghcr.io
       - name: Afscherming en gedrag van de containers (start de miner nooit)
         run: python3 zecnero-miner/ci/containertest.py "$GITHUB_WORKSPACE"
 
@@ -113,5 +127,5 @@ jobs:
       - name: Vingerafdruk van het image (voor docker-compose.yml)
         if: steps.exists.outputs.yes != 'true'
         run: |
-          echo "Zet dit achter de versie in cryptocode-zecnero-miner/docker-compose.yml (twee keer):"
+          echo "Zet dit achter de versie in cryptocode-zecnero-miner/docker-compose.yml (drie keer):"
           echo "ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}@${{ steps.push.outputs.digest }}"

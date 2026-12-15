@@ -47,7 +47,7 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-
 .flash { margin: 12px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); }
 .flash.bad { border-color: var(--bad); color: var(--bad); }
 form label { display: block; margin-bottom: 12px; color: var(--muted); font-size: .92rem; }
-form input[type=text], form input[type=number] { display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
+form input[type=text], form input[type=number], form select { display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
   border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
 form input[name=address], form input[name=pool_fingerprint] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; align-items: end; }
@@ -60,3 +60,9 @@ pre { margin: 10px 0 0; padding: 12px; background: var(--bg); border-radius: 10p
   font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 360px; }
 summary { cursor: pointer; font-weight: 600; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; color: var(--ink); }
+
+[hidden] { display: none !important; }
+#node-log, #bridge-log { margin-top: 8px; }
+dd.run { color: var(--good); font-weight: 700; }
+dd.wait { color: var(--warn); }
+dd.bad { color: var(--bad); font-weight: 700; }

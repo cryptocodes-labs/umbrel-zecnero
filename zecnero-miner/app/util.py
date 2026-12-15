@@ -3,7 +3,22 @@
 import json
 import math
 import os
+import re
 import tempfile
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def clean_line(raw: bytes, secret: str = "") -> str:
+    """Eén regel uitvoer van een programma van derden: kleurcodes en stuurtekens
+    eruit, ingekort."""
+    s = raw.decode("utf-8", "replace")
+    s = _ANSI_RE.sub("", s)
+    s = _CTRL_RE.sub("", s).strip()
+    if secret:
+        s = s.replace(secret, "…")
+    return s[:300]
 
 
 def atomic_write(path: str, data: bytes, sync: bool = True) -> None:

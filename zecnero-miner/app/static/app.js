@@ -18,6 +18,28 @@ const STATE_TEXT = {
   ONBEKEND: ["Onbekend", "bad"],
 };
 
+const NODE_TEXT = {
+  UIT: ["Uit", ""],
+  MAP_FOUT: ["Map niet schrijfbaar", "bad"],
+  ADRES_FOUT: ["Adres geweigerd door de node", "bad"],
+  START: ["Start…", "wait"],
+  SYNC: ["Haalt de keten in", "wait"],
+  CONTROLE: ["Controleert", "wait"],
+  KLAAR: ["Klaar: solo actief", "run"],
+  WACHT: ["Wacht (miner mint via de pool)", "wait"],
+  FOUT: ["Fout", "bad"],
+  VEROUDERD: ["Verouderd: update nodig", "bad"],
+  ONBEKEND: ["Onbekend", "bad"],
+};
+
+function ago(ts, now) {
+  if (typeof ts !== "number" || ts <= 0 || typeof now !== "number") return "–";
+  const s = Math.max(0, now - ts);
+  if (s < 90) return Math.round(s) + " s geleden";
+  if (s < 5400) return Math.round(s / 60) + " min geleden";
+  return num(s / 3600, 1) + " uur geleden";
+}
+
 function num(v, digits) {
   if (typeof v !== "number" || !isFinite(v)) return "–";
   return v.toLocaleString("nl-NL", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -72,6 +94,7 @@ async function post(path, body) {
 }
 
 function fillForm(s) {
+  form.mode.value = s.mode === "solo" ? "solo" : "pool";
   form.address.value = s.address || "";
   form.pool.value = s.pool || "";
   form.pool_tls.checked = !!s.pool_tls;
@@ -124,7 +147,9 @@ function render(d) {
   set("best-now", diff(sum && sum.best_diff));
   set("best-ever", diff(d.best_share) + (d.best_share && d.best_share_ts ? " (" + when(d.best_share_ts) + ")" : ""));
   set("threads", m && m.threads ? String(m.threads) : String(d.settings.threads) + " (ingesteld)");
-  set("pool", (m && m.pool) || d.settings.pool);
+  const connected = sum && typeof sum.pool === "string" ? sum.pool : null;
+  const viaNode = !!(connected && d.solo_bridge && connected.indexOf(d.solo_bridge) === 0);
+  set("pool", viaNode ? "eigen node (solo)" : (connected || (m && m.pool) || d.settings.pool));
   set("minerver", (d.miner && (d.miner.miner_version || d.miner.miner_version_error)) || "–");
   set("temp", typeof d.cpu_temp_c === "number" ? num(d.cpu_temp_c, 1) + " °C" : "niet te lezen");
   const h = d.heat;
@@ -173,12 +198,50 @@ function render(d) {
   }
   set("minpay", c && c.pool && typeof c.pool.min_payout_zmr === "number" ? zmr(c.pool.min_payout_zmr) : "–");
 
+  renderNode(d, viaNode);
+
   set("addr-saved", d.settings.address || "nog geen adres");
   set("ntfy-state", d.settings.ntfy_set ? "(nu ingesteld)" : "(nu niet ingesteld)");
   if (!formFilled || !formDirty) fillForm(d.settings);
 
   set("log", d.miner && d.miner.log ? d.miner.log.join("\n") : "");
   set("foot", "Zecnero Miner " + d.app_version + " · bijgewerkt " + when(d.now));
+}
+
+function renderNode(d, viaNode) {
+  const solo = d.settings.mode === "solo";
+  $("solo-card").hidden = !solo;
+  $("node-logs").hidden = !solo;
+  if (!solo) return;
+  const n = d.node && !d.node_stale ? d.node : null;
+  const st = n ? (NODE_TEXT[n.state] || NODE_TEXT.ONBEKEND) : ["Geen status", "bad"];
+  set("node-state", st[0], st[1]);
+  set("node-reason", n ? (n.reason || "") : "De node-container geeft geen recente status.");
+  if (n && typeof n.height === "number") {
+    set("node-height", num(n.height, 0) + (typeof n.est_height === "number" && n.est_height > n.height + 2 ?
+      " van ongeveer " + num(n.est_height, 0) : ""));
+  } else set("node-height", "–");
+  set("node-peers", n && typeof n.peers === "number" ? num(n.peers, 0) : "–");
+  set("node-tip", n && typeof n.tip_age_s === "number" ? (n.tip_age_s < 90 ? n.tip_age_s + " s oud" :
+    Math.round(n.tip_age_s / 60) + " min oud") : "–");
+  const ex = n && n.explorer;
+  set("node-explorer", !ex ? "–" : ex.ok === true ? "ja (" + ago(ex.ts, d.now) + ")" :
+    ex.ok === false ? "NEE: " + (ex.note || "") : (ex.note || "nog niet vergeleken"));
+  set("node-template", n && typeof n.template_s === "number" ? "goedgekeurd in " + num(n.template_s, 1) + " s (" +
+    ago(n.template_ts, d.now) + ")" : "nog niet");
+  set("node-bridge", n && n.bridge_running ? "aan sinds " + when(n.bridge_since) : "uit");
+  set("node-via", viaNode ? "de eigen node" : "de pool (reserve)");
+  set("node-shares", n ? num(n.shares || 0, 0) + (n.last_login ? " · miner verbonden " + ago(n.last_login, d.now) : "") : "–");
+  const so = d.check && d.check.solo;
+  set("solo-chance", so ? num(so.chance_day * 100, 1) + " % (binnen 30 dagen " + num(so.chance_30d * 100, 0) + " %)" : "–");
+  set("solo-every", so ? num(so.days_per_block, 1) + " dagen" : "–");
+  const blocks = n && n.blocks ? n.blocks : [];
+  set("solo-blocks", blocks.length === 0 ? "nog geen" : blocks.slice(-5).reverse().map((b) =>
+    "blok " + num(b.height, 0) + ": " + b.status + (typeof b.conf === "number" ? " (" + b.conf + " bevestigingen)" : "")
+  ).join(" · "));
+  set("node-version", n ? (n.node_version || "–") + " / " + (n.bridge_version || "–") : "–");
+  set("node-log", n && n.log ? n.log.join("\n") : "");
+  set("bridge-log", n && n.bridge_log ? n.bridge_log.join("\n") : "");
 }
 
 async function load() {
@@ -215,6 +278,7 @@ form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   for (const el of form.querySelectorAll("[data-err]")) el.textContent = "";
   const body = {
+    mode: form.mode.value,
     address: form.address.value,
     pool: form.pool.value,
     pool_tls: form.pool_tls.checked,

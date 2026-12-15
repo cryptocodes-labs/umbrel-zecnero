@@ -14,3 +14,5 @@ services:
     # testcomputer heeft er minder dan 12. De echte grens (cpus: 12) wordt
     # bewaakt door tests/test_static.py.
     cpus: ${CI_CPUS}
+  node:
+    image: zecnero-miner-ci:test

@@ -7,6 +7,7 @@ een antwoord wordt ongecontroleerd doorgegeven.
 """
 
 import json
+import re
 import math
 import urllib.error
 import urllib.request
@@ -85,6 +86,28 @@ def parse_explorer_stats(obj, now=None):
         "tip_time": int(tip_time) if tip_time is not None else None,
         "source": "explorer.zecnero.org",
     }
+
+
+_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def parse_explorer_tip(obj):
+    """Alleen de hoogte en het laatste blok uit /api/stats, voor de vergelijking
+    met de eigen node."""
+    d = _dict(obj, "explorer")
+    if d.get("network") != "mainnet":
+        raise SourceError("explorer: dit is niet het hoofdnet")
+    height = _num(d.get("height"))
+    tip = d.get("tip_hash")
+    if height is None or height < 0 or height != int(height):
+        raise SourceError("explorer: blokhoogte ontbreekt")
+    if not isinstance(tip, str) or not _HASH_RE.match(tip):
+        raise SourceError("explorer: laatste blok ontbreekt")
+    return {"height": int(height), "tip_hash": tip}
+
+
+def fetch_explorer_tip(get=None):
+    return parse_explorer_tip((get or http_get_json)(EXPLORER_STATS_URL))
 
 
 # ---------------------------------------------------------------------- pool

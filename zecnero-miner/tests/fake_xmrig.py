@@ -40,6 +40,12 @@ if "--version" in real_args:
     print("XMRig 6.26.0-zmr\n built on test with fake")
     sys.exit(0)
 if "--dry-run" in real_args:
+    # Zoals de echte XMRig (Pools.cpp): elke pool met een volgnummer vanaf 1.
+    n = 0
+    for i, a in enumerate(real_args):
+        if a == "-o" and i + 1 < len(real_args):
+            n += 1
+            print(f" * POOL #{n}      {real_args[i + 1]} algo rx/zecnero2")
     print("[config] OK")
     sys.exit(0)
 if mode == "crash":

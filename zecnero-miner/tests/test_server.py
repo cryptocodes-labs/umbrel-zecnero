@@ -62,7 +62,7 @@ class Basis(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dirs = {}
-        for name in ("state", "control", "status"):
+        for name in ("state", "control", "status", "node"):
             self.dirs[name] = os.path.join(self.tmp.name, name)
             os.mkdir(self.dirs[name])
         self.clock = helpers.Clock()
@@ -76,19 +76,34 @@ class Basis(unittest.TestCase):
     def app(self):
         return server.App(state_dir=self.dirs["state"], control_dir=self.dirs["control"],
                           status_dir=self.dirs["status"], clock=self.clock, net=self.net,
-                          notify=lambda *a: self.sent.append(a), temp_fn=lambda: 47.5)
+                          notify=lambda *a: self.sent.append(a), temp_fn=lambda: 47.5,
+                          node_dir=self.dirs["node"])
 
     def desired(self):
         return control.read(os.path.join(self.dirs["control"], control.DESIRED_FILE))
 
-    def miner_reports(self, hs=1000.0, state="DRAAIT", best=None):
+    def node_reports(self, state="KLAAR", **over):
+        """Zet een statusbestand neer zoals de node-container dat schrijft."""
+        st = {"v": 1, "ts": self.clock(), "state": state, "reason": "", "node_running": True,
+              "bridge_running": state == "KLAAR", "bridge_since": self.clock() - 600, "height": 5000,
+              "est_height": 5000, "peers": 8, "tip_age_s": 40,
+              "explorer": {"ok": True, "height": 5000, "ts": self.clock(), "note": ""},
+              "template_s": 1.4, "template_ts": self.clock() - 600, "shares": 12, "last_login": self.clock() - 500,
+              "last_work": self.clock() - 30, "work_height": 5001, "blocks": [], "eos_height": 120960,
+              "eos_days_left": 100.7, "eos_warn": False, "node_version": "zecnerod 1.0.0",
+              "bridge_version": "zecnero-bridge 0.2.0", "fails": 0, "log": ["ok"], "bridge_log": []}
+        st.update(over)
+        with open(os.path.join(self.dirs["node"], "noded-status.json"), "w") as f:
+            json.dump(st, f)
+
+    def miner_reports(self, hs=1000.0, state="DRAAIT", best=None, pool="stratum.zecnero.org:3334"):
         """Zet een statusbestand neer zoals de miner-container dat schrijft."""
         st = {"v": 1, "ts": self.clock(), "state": state, "reason": "", "desired_run": True,
               "grace_left_s": 0, "threads": 4, "pool": "stratum.zecnero.org:3334", "tls": True,
               "running": state == "DRAAIT", "fails": 0, "miner_version": "XMRig 6.26.0-zmr",
               "miner_version_error": "", "log": ["net use pool"],
               "miner": {"hashrate": [hs, hs, hs], "shares_good": 41, "shares_total": 42, "best_diff": best,
-                        "pool": "stratum.zecnero.org:3334", "version": "6.26.0-zmr"}}
+                        "pool": pool, "version": "6.26.0-zmr"}}
         with open(os.path.join(self.dirs["status"], "status.json"), "w") as f:
             json.dump(st, f)
 
@@ -494,6 +509,100 @@ class Winstbewaker(Basis):
         self.assertEqual(a.last_hs, 1234.0)
         b = self.app()
         self.assertEqual(b.last_hs, 1234.0)
+
+
+class Solo(Basis):
+    def solo(self):
+        self.addr = helpers.orchard_address()
+        a = self.app()
+        ok, errors = a.update_settings({"address": self.addr, "mode": "solo"})
+        self.assertTrue(ok, errors)
+        self.assertTrue(a.start()[0])
+        return a
+
+    def test_standaard_pool_zonder_node(self):
+        a = self.started()
+        st = a.status()
+        self.assertEqual(st["settings"]["mode"], "pool")
+        self.assertIsNone(st["node"])
+        self.assertEqual(st["solo_bridge"], control.SOLO_BRIDGE_HOST)
+
+    def test_wisselen_via_het_dashboard(self):
+        a = self.solo()
+        path = os.path.join(self.dirs["control"], control.DESIRED_FILE)
+        self.assertEqual(self.desired()["mode"], "solo")
+        self.assertTrue(control.read_solo(path)["solo"])
+        ok, errors = a.update_settings({"mode": "pool"})
+        self.assertTrue(ok, errors)
+        self.assertEqual(self.desired()["mode"], "pool")
+        self.assertTrue(self.desired()["run"])                  # de miner blijft gewoon minen
+        self.assertFalse(control.read_solo(path)["solo"])       # en de node gaat uit
+        ok, errors = a.update_settings({"mode": "solo"})
+        self.assertTrue(ok, errors)
+        self.assertEqual(self.desired()["mode"], "solo")
+        # Gestopt: de node blijft bij de keten, de miner mint niet.
+        a.stop()
+        self.assertFalse(self.desired()["run"])
+        self.assertTrue(control.read_solo(path)["solo"])
+        # De stand overleeft een herstart van het dashboard.
+        self.assertEqual(self.app().status()["settings"]["mode"], "solo")
+
+    def test_solo_via_eigen_node_geen_poolfee(self):
+        a = self.solo()
+        self.node_reports()
+        self.miner_reports(1000.0, pool=control.SOLO_BRIDGE)
+        a.run_check()
+        c = a.status()["check"]
+        self.assertTrue(c["solo_active"])
+        self.assertEqual(c["fee_source"], "eigen node: geen poolfee")
+        self.assertEqual(c["estimate"]["pool_fee_pct"], 0.0)
+        so = c["solo"]
+        self.assertAlmostEqual(so["blocks_per_day"], 1000 / 1_000_000 * 1152, places=9)
+        self.assertAlmostEqual(so["days_per_block"], 1 / 1.152, places=6)
+        self.assertTrue(0 < so["chance_day"] < 1)
+        self.assertEqual(a.status()["node"]["state"], "KLAAR")
+
+    def test_solo_maar_nog_via_de_pool_dan_wel_poolfee(self):
+        a = self.solo()
+        self.node_reports(state="SYNC")
+        self.miner_reports(1000.0)
+        a.run_check()
+        c = a.status()["check"]
+        self.assertFalse(c["solo_active"])
+        self.assertEqual(c["fee_source"], "pool")
+        self.assertIsNotNone(c["solo"])
+
+    def test_geen_nodestatus_geeft_een_opmerking(self):
+        a = self.solo()
+        st = a.status()
+        self.assertTrue(st["node_stale"])
+        self.assertTrue(any("data/node" in n for n in st["notes"]))
+        self.node_reports()
+        self.clock.add(server.NODE_STATUS_STALE_S + 1)
+        self.assertTrue(a.status()["node_stale"])
+
+    def test_waarschuwing_einde_ondersteuning(self):
+        a = self.solo()
+        self.node_reports(eos_warn=True, eos_days_left=9.5)
+        self.assertTrue(any("stopt over ongeveer 10 dagen" in n for n in a.status()["notes"]))
+
+    def test_liegend_nodebestand_wordt_gefilterd(self):
+        a = self.solo()
+        self.node_reports(state="<script>", reason="x" * 9000, height=-5, peers="veel", template_s=1e99,
+                          blocks=[{"height": 9, "hash": "<b>", "status": "<i>"}, {"height": "x"}, 5],
+                          explorer={"ok": "ja", "note": 7}, log=["ok", 5, "y" * 5000], extra={"a": 1},
+                          node_version="<img src=x>" * 20)
+        n = a.status()["node"]
+        self.assertEqual(n["state"], "ONBEKEND")
+        self.assertEqual(len(n["reason"]), 400)
+        self.assertIsNone(n["height"])
+        self.assertIsNone(n["peers"])
+        self.assertIsNone(n["template_s"])
+        self.assertEqual(n["blocks"], [{"height": 9, "hash": None, "status": "ingediend", "ts": 0, "conf": None}])
+        self.assertEqual(n["explorer"], {"ok": None, "height": None, "ts": 0, "note": ""})
+        self.assertEqual([len(x) for x in n["log"]], [2, 300])
+        self.assertNotIn("extra", n)
+        self.assertEqual(len(n["node_version"]), 80)
 
 
 class Web(Basis):

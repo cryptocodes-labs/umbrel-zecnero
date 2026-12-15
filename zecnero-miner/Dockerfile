@@ -6,7 +6,14 @@
 # het officiële BUILD-INFO.txt van mainnet-v1.0.0 noemt; de bouwstraat (CI)
 # controleert de handtekening daaronder met de release-sleutel.
 #
-# Eén image, twee containers (zie docker-compose.yml): 'web' en 'miner'.
+# Eén image, drie containers (zie docker-compose.yml): 'web', 'miner' en 'node'.
+
+# De eigen node en de brug voor de solo-stand (zecnerod en zecnero-bridge).
+# Die worden apart gebouwd uit de broncode (zecnero-node/Dockerfile, ook met
+# herkomstcontrole) omdat dat ruim een uur duurt. Hier worden ze alleen
+# overgenomen, vastgezet op digest.
+ARG NODE_BIN=ghcr.io/cryptocodes-labs/zecnero-node-bin:1.0.0-1@sha256:c7e80980068c2ae92713910b55eb345b6d83b7b5af1972ba894f6f247d8da40f
+FROM ${NODE_BIN} AS nodebin
 
 # Basis op vaste vingerafdruk: een vervangen 'trixie'-tag komt er niet in.
 FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS build
@@ -42,21 +49,26 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
 
 FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 ca-certificates libuv1t64 libssl3t64 libhwloc15 \
+      python3 ca-certificates libuv1t64 libssl3t64 libhwloc15 libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/xmrig-zecnero /usr/local/bin/xmrig-zecnero
+COPY --from=nodebin /zecnerod /zecnero-bridge /usr/local/bin/
+COPY --from=nodebin /BRONNEN.txt /usr/local/share/zecnero-node-bronnen.txt
 COPY app/ /app/
 # Nakijken dat alles laadt, als gewone gebruiker en zonder iets te starten.
-RUN chmod 0755 /usr/local/bin/xmrig-zecnero \
+RUN chmod 0755 /usr/local/bin/xmrig-zecnero /usr/local/bin/zecnerod /usr/local/bin/zecnero-bridge \
  && /usr/local/bin/xmrig-zecnero --version >/dev/null \
+ && /usr/local/bin/zecnerod --version >/dev/null \
+ && /usr/local/bin/zecnero-bridge --version >/dev/null \
  && python3 -I -m compileall -q /app \
  && test ! -e /app/config.json && test ! -e /usr/local/bin/config.json
 ENV HOME=/tmp
-# Nooit als root: beide containers draaien als gewone gebruiker 1000.
+# Nooit als root: alle containers draaien als gewone gebruiker 1000.
 USER 1000:1000
 WORKDIR /tmp
 EXPOSE 3838
 STOPSIGNAL SIGTERM
 # -I: geen PYTHON*-variabelen en geen eigen paden uit de omgeving; -u: direct
-# schrijven. De container 'miner' start /app/minerd.py (zie docker-compose.yml).
+# schrijven. De containers 'miner' en 'node' starten /app/minerd.py en
+# /app/noded.py (zie docker-compose.yml).
 CMD ["python3", "-I", "-u", "/app/server.py"]

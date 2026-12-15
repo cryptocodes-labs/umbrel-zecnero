@@ -1,12 +1,17 @@
 version: "3.7"
 
-# Twee containers uit hetzelfde image:
+# Drie containers uit hetzelfde image:
 #   web    dashboard en winstbewaker. Praat met internet (explorer, pool, koers).
 #   miner  de bewaker met daaronder xmrig-zecnero: code van een derde, dus zo
 #          ver mogelijk afgeschermd.
-# Ze praten alleen via twee mapjes met elkaar: 'control' (web schrijft, miner
-# leest) en 'status' (miner schrijft, web leest). Geen docker-socket, geen
-# host-paden buiten de eigen app-data, geen gepubliceerde poorten.
+#   node   alleen in de solo-stand: de bewaker met daaronder zecnerod (de eigen
+#          node) en zecnero-bridge (de brug waar de miner op mint). Ook code van
+#          een derde, net zo afgeschermd. In de pool-stand draait hier niets.
+# Ze praten alleen via mapjes met elkaar: 'control' (web schrijft, miner en node
+# lezen), 'status' (miner schrijft, web leest) en 'node' (node schrijft, web
+# leest). Geen docker-socket, geen host-paden buiten de eigen app-data, geen
+# gepubliceerde poorten. De brug (poort 18651) is alleen op het interne
+# Docker-netwerk van de Umbrel te bereiken, niet van buitenaf.
 
 services:
   app_proxy:
@@ -15,7 +20,7 @@ services:
       APP_PORT: 3838
 
   web:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.3@sha256:4b180611dbb468a130fdd2a313036bb590ebad15f7c6bc0658fa510b9396d901
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.1.0
     command: ["python3", "-I", "-u", "/app/server.py"]
     restart: on-failure
     stop_grace_period: 20s
@@ -37,9 +42,10 @@ services:
       - ${APP_DATA_DIR}/data/state:/state
       - ${APP_DATA_DIR}/data/control:/control
       - ${APP_DATA_DIR}/data/status:/status:ro
+      - ${APP_DATA_DIR}/data/node:/node:ro
 
   miner:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.3@sha256:4b180611dbb468a130fdd2a313036bb590ebad15f7c6bc0658fa510b9396d901
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.1.0
     command: ["python3", "-I", "-u", "/app/minerd.py"]
     restart: on-failure
     stop_grace_period: 30s
@@ -70,3 +76,33 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data/control:/control:ro
       - ${APP_DATA_DIR}/data/status:/status
+
+  node:
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.1.0
+    command: ["python3", "-I", "-u", "/app/noded.py"]
+    restart: on-failure
+    # zecnerod krijgt tijd om de database netjes te sluiten.
+    stop_grace_period: 60s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Instellingen en het RPC-wachtwoord van de node staan alleen hier, in het
+    # geheugen; ze worden bij elke start opnieuw gemaakt.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    # zecnerod gebruikt veel threads.
+    pids_limit: 512
+    # Gewoon gewicht (geen cpu_shares): de node moet op tijd nieuw werk maken.
+    # De bewaker start node en brug met nice 10: onder je andere apps, boven
+    # de miner. Hard plafond: 2 processorkernen en 3 GB geheugen, zonder swap.
+    cpus: 2
+    mem_limit: 3g
+    memswap_limit: 3g
+    ulimits:
+      core: 0
+    volumes:
+      - ${APP_DATA_DIR}/data/control:/control:ro
+      - ${APP_DATA_DIR}/data/node:/node

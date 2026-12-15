@@ -2,7 +2,7 @@ manifestVersion: 1
 id: cryptocode-zecnero-miner
 category: crypto
 name: Zecnero Miner
-version: "1.0.3"
+version: "1.1.0"
 tagline: ZMR minen op de processor, ondergeschikt aan je nodes, met winstbewaker
 icon: https://raw.githubusercontent.com/cryptocodes-labs/umbrel-zecnero/master/cryptocode-zecnero-miner/icon.svg
 description: >-
@@ -25,6 +25,12 @@ description: >-
   75 °C gaat hij vanzelf verder.
 
 
+  Solo met eigen node (optioneel, standaard uit): de app draait dan een eigen
+  Zecnero-node en de miner mint voor eigen rekening, zonder poolfee. Vind je
+  een blok, dan krijg je het hele blok; anders niets. Zolang de eigen node niet
+  klaar is of iets niet klopt, mint de miner gewoon via de pool.
+
+
   Eerlijk over de risico's: Zecnero is een nieuwe munt van één anonieme
   ontwikkelaar, zonder onafhankelijke audit en met een dunne markt. De miner is
   zelf uit de openbare broncode gebouwd (zonder dev fee) en draait afgeschermd:
@@ -36,9 +42,12 @@ description: >-
   De app vraagt nooit om een seed of private key en kan niets verkopen of
   verhandelen.
 releaseNotes: >-
-  De miner wacht na het opstarten van de Umbrel nog 3 minuten in plaats van 15.
-  Je ziet nu je beste share, sinds de start en ooit. De pagina ververst zichzelf
-  na een volgende update.
+  Nieuw: de stand "Solo met eigen node". Je Umbrel draait dan zelf een
+  Zecnero-node (zelf gebouwd uit de broncode, net zo afgeschermd als de miner)
+  en mint voor eigen rekening. Pas als de node bij is en een proefblok goed
+  is gekeurd, mint de miner solo; anders gewoon via de pool. Standaard blijft
+  alles op de pool staan. Lees in de README wat solo betekent (geluk, droge
+  periodes) en wat de node aan geheugen en schijf gebruikt.
 developer: Cryptocodes
 website: https://cryptocodes.eu
 dependencies: []
@@ -48,6 +57,8 @@ port: 3838
 # Niet in de Umbrel-back-up: de status van de miner is elke paar seconden anders.
 backupIgnore:
   - data/status
+  # De keten van de eigen node: te groot en altijd opnieuw op te halen.
+  - data/node
 gallery: []
 path: ""
 defaultUsername: ""

@@ -84,6 +84,21 @@ def estimate(own_hs, net_hs, block_time_s, pool_fee_pct, price_usd, watts, kwh_e
     return out
 
 
+def solo_odds(own_hs, net_hs, block_time_s) -> dict:
+    """Solo: hoe vaak vind je gemiddeld zelf een blok? Een blok vinden is toeval
+    (een Poisson-proces): ook bij 'gemiddeld eens per 10 dagen' kan het 30 dagen
+    duren, of twee keer in één week gebeuren."""
+    if not (_pos(own_hs) and _pos(net_hs) and _pos(block_time_s)):
+        raise ValueError("hashrate en bloktijd moeten groter dan nul zijn")
+    per_day = own_hs / net_hs * blocks_per_day(block_time_s)
+    return {
+        "blocks_per_day": per_day,
+        "days_per_block": 1.0 / per_day,
+        "chance_day": 1.0 - math.exp(-per_day),
+        "chance_30d": 1.0 - math.exp(-30 * per_day),
+    }
+
+
 def network_production_usd_per_day(block_time_s, price_usd) -> float:
     """Wat het hele netwerk per dag aan nieuwe munten maakt, in dollars. Hier
     telt de volle 6,25 ZMR per blok: ook de founder stream kan op de markt komen."""

@@ -34,11 +34,13 @@ import settings as cfg
 import sources
 from util import is_num, read_json, write_json
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.1.0"
 PORT = 3838
 STATE_DIR = "/state"
 CONTROL_DIR = "/control"
 STATUS_DIR = "/status"
+NODE_DIR = "/node"
+NODE_STATUS_STALE_S = 90
 CHECK_EVERY_S = 3600
 FIRST_CHECK_AFTER_S = 30
 REFRESH_MIN_GAP_S = 60
@@ -48,6 +50,8 @@ STATUS_STALE_S = 30
 MAX_BODY = 16_000
 HERE = os.path.dirname(os.path.abspath(__file__))
 KNOWN_STATES = {"GESTOPT", "WACHT_OPSTART", "START", "DRAAIT", "WACHT_NA_FOUT"}
+NODE_STATES = {"UIT", "MAP_FOUT", "ADRES_FOUT", "START", "SYNC", "CONTROLE", "KLAAR", "WACHT", "FOUT", "VEROUDERD"}
+BLOCK_STATES = {"ingediend", "geweigerd", "in de keten", "verweesd", "rijp"}
 
 STATIC = {
     "/": ("static/dashboard.html", "text/html; charset=utf-8"),
@@ -133,6 +137,7 @@ def sanitize_status(obj):
         "reason": obj["reason"][:300] if isinstance(obj.get("reason"), str) else "",
         "grace_left_s": int(obj["grace_left_s"]) if is_num(obj.get("grace_left_s")) and obj["grace_left_s"] >= 0 else 0,
         "threads": obj.get("threads") if isinstance(obj.get("threads"), int) and not isinstance(obj.get("threads"), bool) else None,
+        "mode": obj.get("mode") if obj.get("mode") in ("pool", "solo") else None,
         "pool": obj["pool"][:120] if isinstance(obj.get("pool"), str) else None,
         "tls": obj.get("tls") if isinstance(obj.get("tls"), bool) else None,
         "running": obj.get("running") is True,
@@ -147,13 +152,72 @@ def sanitize_status(obj):
     return out
 
 
+def _int(x, lo=0, hi=10 ** 12):
+    return int(x) if is_num(x) and lo <= x < hi else None
+
+
+def _text(x, n):
+    return x[:n] if isinstance(x, str) else ""
+
+
+def sanitize_node_status(obj):
+    """Het statusbestand van de node-container, opnieuw gecontroleerd. Wat daar
+    staat komt deels van zecnerod en zecnero-bridge: niet te vertrouwen."""
+    if not isinstance(obj, dict) or obj.get("v") != 1:
+        return None
+    ex = obj.get("explorer") if isinstance(obj.get("explorer"), dict) else {}
+    blocks = []
+    for b in (obj.get("blocks") if isinstance(obj.get("blocks"), list) else [])[-50:]:
+        if not isinstance(b, dict) or _int(b.get("height"), 0, 10 ** 9) is None:
+            continue
+        h = b.get("hash")
+        blocks.append({
+            "height": int(b["height"]),
+            "hash": h if isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h) else None,
+            "status": b.get("status") if b.get("status") in BLOCK_STATES else "ingediend",
+            "ts": _int(b.get("ts")) or 0,
+            "conf": _int(b.get("conf"), 0, 10 ** 9),
+        })
+    out = {
+        "ts": _int(obj.get("ts")) or 0,
+        "state": obj.get("state") if obj.get("state") in NODE_STATES else "ONBEKEND",
+        "reason": _text(obj.get("reason"), 400),
+        "node_running": obj.get("node_running") is True,
+        "bridge_running": obj.get("bridge_running") is True,
+        "bridge_since": _int(obj.get("bridge_since")),
+        "height": _int(obj.get("height"), 0, 10 ** 9),
+        "est_height": _int(obj.get("est_height"), 0, 10 ** 9),
+        "peers": _int(obj.get("peers"), 0, 10 ** 5),
+        "tip_age_s": _int(obj.get("tip_age_s"), 0, 10 ** 9),
+        "explorer": {"ok": ex.get("ok") if isinstance(ex.get("ok"), bool) else None,
+                     "height": _int(ex.get("height"), 0, 10 ** 9), "ts": _int(ex.get("ts")) or 0,
+                     "note": _text(ex.get("note"), 200)},
+        "template_s": round(float(obj["template_s"]), 1) if is_num(obj.get("template_s")) and 0 <= obj["template_s"] < 10 ** 4 else None,
+        "template_ts": _int(obj.get("template_ts")),
+        "shares": _int(obj.get("shares"), 0, 10 ** 12) or 0,
+        "last_login": _int(obj.get("last_login")),
+        "last_work": _int(obj.get("last_work")),
+        "work_height": _int(obj.get("work_height"), 0, 10 ** 9),
+        "blocks": blocks,
+        "eos_height": _int(obj.get("eos_height"), 0, 10 ** 9),
+        "eos_days_left": round(float(obj["eos_days_left"]), 1) if is_num(obj.get("eos_days_left")) and abs(obj["eos_days_left"]) < 10 ** 6 else None,
+        "eos_warn": obj.get("eos_warn") is True,
+        "node_version": _text(obj.get("node_version"), 80) or None,
+        "bridge_version": _text(obj.get("bridge_version"), 80) or None,
+        "log": [x[:300] for x in (obj.get("log") if isinstance(obj.get("log"), list) else [])[-40:] if isinstance(x, str)],
+        "bridge_log": [x[:300] for x in (obj.get("bridge_log") if isinstance(obj.get("bridge_log"), list) else [])[-40:] if isinstance(x, str)],
+    }
+    return out
+
+
 class App:
     def __init__(self, state_dir=STATE_DIR, control_dir=CONTROL_DIR, status_dir=STATUS_DIR,
-                 clock=time.time, net=None, notify=sources.send_ntfy, temp_fn=cpu_temp):
+                 clock=time.time, net=None, notify=sources.send_ntfy, temp_fn=cpu_temp, node_dir=NODE_DIR):
         self.settings_path = os.path.join(state_dir, "settings.json")
         self.state_path = os.path.join(state_dir, "state.json")
         self.desired_path = os.path.join(control_dir, control.DESIRED_FILE)
         self.status_path = os.path.join(status_dir, "status.json")
+        self.node_status_path = os.path.join(node_dir, "noded-status.json")
         self.clock = clock
         self.net = net or Net()
         self.notify = notify
@@ -261,6 +325,22 @@ class App:
             return None, True
         return st, (now - st["ts"] > STATUS_STALE_S)
 
+    def node_status(self, now):
+        st = sanitize_node_status(read_json(self.node_status_path, max_bytes=256_000))
+        if st is None:
+            return None, True
+        return st, (now - st["ts"] > NODE_STATUS_STALE_S)
+
+    def solo_ready(self, now):
+        """Mint de miner nu via de eigen node? (stand solo, node klaar, miner verbonden met de brug)"""
+        if not cfg.is_solo(self.settings):
+            return False
+        node, stale = self.node_status(now)
+        st, st_stale = self.miner_status(now)
+        connected = bool(st and not st_stale and st["miner"] and (st["miner"].get("pool") or "")
+                         .startswith(control.SOLO_BRIDGE_HOST))
+        return bool(node and not stale and node["state"] == "KLAAR" and connected)
+
     def observe(self):
         """Onthoud de laatst gemeten hashrate, zodat de schatting ook werkt
         terwijl de miner gepauzeerd is. En onthoud de beste share."""
@@ -341,6 +421,9 @@ class App:
 
             fee = pool_stats["fee_pct"] if pool_stats else s["pool_fee_pct"]
             fee_source = "pool" if pool_stats else "instelling"
+            solo_now = self.solo_ready(now)
+            if solo_now:
+                fee, fee_source = 0.0, "eigen node: geen poolfee"
 
             ticker = None
             try:
@@ -384,6 +467,13 @@ class App:
                 elif not own:
                     notes.append("Nog geen eigen hashrate gemeten: de schatting volgt zodra de miner een paar minuten draait.")
 
+                solo = None
+                if own and network and cfg.is_solo(s):
+                    try:
+                        solo = profit.solo_odds(own, network["net_hs"], network["block_time_s"])
+                    except ValueError:
+                        solo = None
+
                 vol_warn, prod_usd = None, None
                 if ticker and network and price_usd:
                     vol_warn = profit.volume_warning(ticker["volume_usdt"], network["block_time_s"], price_usd)
@@ -404,6 +494,7 @@ class App:
                     "network_production_usd_day": prod_usd,
                     "volume_warning": vol_warn,
                     "pool": pool_stats, "notes": notes,
+                    "solo": solo, "solo_active": solo_now,
                 }
                 self.pool_account = account
                 self.next_check = now + CHECK_EVERY_S
@@ -450,6 +541,7 @@ class App:
     def status(self):
         now = self.clock()
         st, stale = self.miner_status(now)
+        node, node_stale = self.node_status(now)
         temp = self.temp_fn()
         with self.lock:
             s = self.settings
@@ -462,6 +554,14 @@ class App:
                 notes.append("De miner-container heeft nog geen status gegeven.")
             elif stale:
                 notes.append("De miner-container reageert niet (status ouder dan 30 seconden).")
+            solo = cfg.is_solo(s)
+            if solo and (node is None or node_stale):
+                notes.append("De node-container geeft geen recente status. Net omgeschakeld? Wacht een minuut. "
+                             "Blijft het zo, dan is de map data/node van de app waarschijnlijk niet schrijfbaar.")
+            elif solo and node["eos_warn"]:
+                notes.append(f"Deze versie van de eigen node stopt over ongeveer {node['eos_days_left']:.0f} dagen "
+                             f"(einde ondersteuning, blok {node['eos_height']}). Daarvoor is een update van de app nodig; "
+                             f"anders mint de miner vanaf dan via de pool.")
             if not s["pool_tls"]:
                 notes.append("TLS staat uit: de verbinding met de pool is voor anderen leesbaar.")
             elif not s["pool_fingerprint"]:
@@ -485,7 +585,11 @@ class App:
                 "effective_run": self.effective_run(),
                 "miner": st,
                 "miner_stale": stale,
+                "node": node,
+                "node_stale": node_stale,
+                "solo_bridge": control.SOLO_BRIDGE_HOST,
                 "settings": {
+                    "mode": s["mode"],
                     "address": s["address"], "pool": s["pool"], "pool_tls": s["pool_tls"],
                     "pool_fingerprint": s["pool_fingerprint"], "threads": s["threads"],
                     "watts": s["watts"], "kwh_eur": s["kwh_eur"], "eur_usd": s["eur_usd"],

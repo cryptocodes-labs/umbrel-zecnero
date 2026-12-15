@@ -224,6 +224,34 @@ class StartenEnStoppen(Basis):
         self.assertNotEqual(d.proc.pid, first)
         self.assertIn("--threads=2", helpers.wait_recorded(self.record, 2)[-1])
 
+    def test_wisselen_tussen_pool_en_solo(self):
+        self.addr = helpers.orchard_address()
+        self.order()
+        d = self.daemon()
+        d.tick()
+        first = d.proc.pid
+        argv = helpers.wait_recorded(self.record, 1)[-1]
+        self.assertEqual(argv.count("-o"), 1)
+        self.assertEqual(self.status()["mode"], "pool")
+        # Naar solo: de miner herstart met eerst de brug, daarna de pool als reserve.
+        self.order(mode="solo")
+        self.clock.add(3)
+        d.tick()
+        self.assertNotEqual(d.proc.pid, first)
+        argv = helpers.wait_recorded(self.record, 2)[-1]
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "-o"],
+                         [control.SOLO_BRIDGE, "stratum.zecnero.org:3334"])
+        self.assertEqual(self.status()["mode"], "solo")
+        second = d.proc.pid
+        # En terug naar de pool: weer alleen de pool.
+        self.order(mode="pool")
+        self.clock.add(3)
+        d.tick()
+        self.assertNotEqual(d.proc.pid, second)
+        argv = helpers.wait_recorded(self.record, 3)[-1]
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "-o"], ["stratum.zecnero.org:3334"])
+        self.assertEqual(self.status()["mode"], "pool")
+
     def test_zonder_tls_geen_vingerafdruk(self):
         self.order(pool="pool.example.net:3333", pool_tls=False, pool_fingerprint="")
         d = self.daemon()

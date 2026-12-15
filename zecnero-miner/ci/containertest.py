@@ -3,6 +3,11 @@
 controleert de afscherming. De miner wordt hier NOOIT gestart: er wordt nergens
 op Start gedrukt, en de test faalt als er toch een miner-proces draait.
 
+De eigen node (solo-stand) wordt hier niet op het hoofdnet gestart. Alleen:
+versie, een controle van de instellingen, en een proef op regtest (een eigen
+proefketen zonder verbinding met wie dan ook) waarbij de brug één blok
+samenstelt en de node dat goedkeurt. Dat blok wordt niet doorgerekend.
+
 Gebruik: containertest.py <map van de repo>   (het image zecnero-miner-ci:test moet bestaan)
 """
 
@@ -73,11 +78,12 @@ def main():
     env = dict(os.environ, APP_DATA_DIR=data, CI_CPUS=str(cpus))
     compose = ["docker", "compose", "-p", PROJECT, "-f", os.path.join(data, "docker-compose.yml"),
                "-f", os.path.join(CI, "compose.ci.yml")]
-    sh(*compose, "up", "-d", "web", "miner", env=env)
+    sh(*compose, "up", "-d", "web", "miner", "node", env=env)
     try:
         web = sh(*compose, "ps", "-q", "web", env=env).stdout.strip()
         miner = sh(*compose, "ps", "-q", "miner", env=env).stdout.strip()
-        check("beide containers bestaan", bool(web and miner))
+        node = sh(*compose, "ps", "-q", "node", env=env).stdout.strip()
+        check("alle drie de containers bestaan", bool(web and miner and node))
 
         # --- dashboard antwoordt
         html = ""
@@ -135,8 +141,8 @@ def main():
         st = json.loads(get("/api/status")[1])
         check("adres ingevuld maar niet gestart: blijft GESTOPT", st["state"] == "GESTOPT" and not st["effective_run"])
 
-        # --- afscherming, voor beide containers
-        for name, cid in (("web", web), ("miner", miner)):
+        # --- afscherming, voor alle containers
+        for name, cid in (("web", web), ("miner", miner), ("node", node)):
             i = json.loads(sh("docker", "inspect", cid).stdout)[0]
             hc = i["HostConfig"]
             check(f"{name}: draait als gebruiker 1000", sh("docker", "exec", cid, "id", "-u").stdout.strip() == "1000")
@@ -161,6 +167,7 @@ def main():
             check(f"{name}: NoNewPrivs staat aan", fields.get("NoNewPrivs", "").strip() == "1")
             ps = sh("docker", "top", cid, "-eo", "pid,comm,args").stdout
             check(f"{name}: er draait geen miner", "xmrig" not in ps.lower(), ps)
+            check(f"{name}: er draait geen node of brug", "zecnerod" not in ps and "zecnero-bridge" not in ps, ps)
 
         mi = json.loads(sh("docker", "inspect", miner).stdout)[0]
         check("miner: geen poorten gepubliceerd", not (mi["HostConfig"].get("PortBindings") or {}))
@@ -169,6 +176,48 @@ def main():
         check("web: /status alleen-lezen", sh("docker", "exec", web, "touch", "/status/x", check=False).returncode != 0)
         check("miner: laagste gewicht en grenzen", mi["HostConfig"]["CpuShares"] == 2 and mi["HostConfig"]["Memory"] == 6 * 1024 ** 3
               and mi["HostConfig"]["NanoCpus"] == cpus * 10 ** 9, str({k: mi["HostConfig"][k] for k in ("CpuShares", "Memory", "NanoCpus")}))
+
+        no = json.loads(sh("docker", "inspect", node).stdout)[0]
+        check("node: geen poorten gepubliceerd", not (no["HostConfig"].get("PortBindings") or {}))
+        check("node: /control alleen-lezen", sh("docker", "exec", node, "touch", "/control/x", check=False).returncode != 0)
+        check("node: /state en /status bestaan daar niet",
+              sh("docker", "exec", node, "ls", "/state", check=False).returncode != 0
+              and sh("docker", "exec", node, "ls", "/status", check=False).returncode != 0)
+        check("node: eigen map schrijfbaar (data/node, eigenaar 1000)",
+              sh("docker", "exec", node, "touch", "/node/.schrijftest", check=False).returncode == 0)
+        check("web: /node alleen-lezen", sh("docker", "exec", web, "touch", "/node/x", check=False).returncode != 0)
+        check("node: grenzen 2 kernen en 3 GB", no["HostConfig"]["Memory"] == 3 * 1024 ** 3
+              and no["HostConfig"]["NanoCpus"] == 2 * 10 ** 9 and no["HostConfig"]["CpuShares"] in (0, 1024),
+              str({k: no["HostConfig"][k] for k in ("CpuShares", "Memory", "NanoCpus")}))
+        node_st = {}
+        for _ in range(20):
+            node_st = (json.loads(get("/api/status")[1]).get("node") or {})
+            if node_st.get("state"):
+                break
+            time.sleep(0.5)
+        check("node staat UIT in de pool-stand", node_st.get("state") == "UIT" and node_st.get("node_running") is False,
+              str(node_st)[:300])
+
+        # --- de eigen node: versie, instellingen en een proef op regtest. Nooit het hoofdnet.
+        v = sh("docker", "exec", node, "/usr/local/bin/zecnerod", "--version").stdout
+        check("zecnerod --version is 1.0.0", "1.0.0" in v, v[:200])
+        v = sh("docker", "exec", node, "/usr/local/bin/zecnero-bridge", "--version").stdout
+        check("zecnero-bridge --version is 0.2.0", v.startswith("zecnero-bridge 0.2.0"), v[:200])
+        with open(os.path.join(REPO, "zecnero-miner", "tests", "fixtures", "regtest_orchard.json")) as f:
+            orchard = bytes.fromhex(json.load(f)["orchard_raw_addr"])
+        main_addr = address.ua_encode({address.TYPECODE_ORCHARD: orchard}, "nu")
+        r = sh("docker", "exec", node, "python3", "-I", "/app/noded.py", "--config-proef", main_addr, check=False)
+        check("node keurt de hoofdnet-instellingen met een Orchard-adres goed", r.returncode == 0,
+              (r.stdout + r.stderr)[-600:])
+        reg_addr = address.ua_encode({address.TYPECODE_ORCHARD: orchard}, "nuregtest")
+        t0 = time.monotonic()
+        r = sh("docker", "exec", node, "python3", "-I", "/app/noded.py", "--regtest-proef", reg_addr, check=False)
+        print(r.stdout[-1500:])
+        check("regtest: brug stelt een blok samen dat naar een Orchard-adres uitbetaalt en de node keurt het goed",
+              r.returncode == 0, (r.stdout + r.stderr)[-800:])
+        print(f"    (proef duurde {time.monotonic() - t0:.0f} s)")
+        ps = sh("docker", "top", node, "-eo", "pid,comm,args").stdout
+        check("na de proef draait er geen node of brug meer", "zecnerod" not in ps and "zecnero-bridge" not in ps, ps)
 
         # --- het programma zelf: alleen versie en proefstart, nooit minen
         v = sh("docker", "exec", miner, "/usr/local/bin/xmrig-zecnero", "--version").stdout
@@ -189,6 +238,8 @@ def main():
               st.get("settings", {}).get("address") == fake and st.get("state") == "GESTOPT" and st.get("armed") is False)
         ps = sh("docker", "top", miner, "-eo", "pid,comm,args").stdout
         check("aan het eind draait er nog steeds geen miner", "xmrig" not in ps.lower(), ps)
+        ps = sh("docker", "top", node, "-eo", "pid,comm,args").stdout
+        check("aan het eind draait er nog steeds geen node", "zecnerod" not in ps, ps)
     finally:
         print(sh(*compose, "logs", "--no-color", "--tail", "40", env=env, check=False).stdout)
         sh(*compose, "down", "--timeout", "5", env=env, check=False)

@@ -82,6 +82,30 @@
       <button id="btn-refresh" type="button">Nu controleren</button>
     </section>
 
+    <section class="card" id="solo-card" hidden>
+      <h2>Eigen node <span class="tag">solo</span></h2>
+      <dl>
+        <dt>Toestand</dt><dd id="node-state">–</dd>
+        <dt>Blokhoogte node</dt><dd id="node-height">–</dd>
+        <dt>Verbindingen</dt><dd id="node-peers">–</dd>
+        <dt>Laatste blok</dt><dd id="node-tip">–</dd>
+        <dt>Zelfde keten als explorer</dt><dd id="node-explorer">–</dd>
+        <dt>Proefblok</dt><dd id="node-template">–</dd>
+        <dt>Brug voor de miner</dt><dd id="node-bridge">–</dd>
+        <dt>Miner mint nu via</dt><dd id="node-via">–</dd>
+        <dt>Shares bij de brug</dt><dd id="node-shares">–</dd>
+        <dt>Kans op een blok per dag <span class="tag">schatting</span></dt><dd id="solo-chance">–</dd>
+        <dt>Gemiddeld één blok per <span class="tag">schatting</span></dt><dd id="solo-every">–</dd>
+        <dt>Gevonden blokken</dt><dd id="solo-blocks">–</dd>
+        <dt>Node / brug</dt><dd id="node-version">–</dd>
+      </dl>
+      <p id="node-reason" class="small"></p>
+      <p class="small">Een blok vinden is geluk. De schatting is een gemiddelde over lange tijd: meestal vind je
+        dagenlang niets en dan in één keer een heel blok. Reken pas op een gevonden blok na 100 bevestigingen
+        (ongeveer 2 uur, "rijp"): tot dan kan een ander blok het nog verdringen. De explorer kan niet laten zien naar wie een afgeschermd blok uitbetaalt; dat zie je
+        in je eigen wallet.</p>
+    </section>
+
     <section class="card">
       <h2>Netwerk en pool</h2>
       <dl>
@@ -108,6 +132,19 @@
         <span class="err" data-err="address"></span>
       </label>
       <p class="small">Nu bewaard: <span id="addr-saved" class="mono">nog geen adres</span></p>
+      <label>Stand
+        <select name="mode">
+          <option value="pool">Pool (standaard)</option>
+          <option value="solo">Solo met eigen node (pool als reserve)</option>
+        </select>
+        <span class="err" data-err="mode"></span>
+      </label>
+      <p class="small">Solo: je Umbrel draait een eigen Zecnero-node en mint voor eigen rekening. Vind je een blok,
+        dan krijg je het hele blok (ongeveer 6 ZMR, zonder poolfee); vind je niets, dan krijg je niets. Gemiddeld
+        ongeveer hetzelfde als de pool, maar met lange droge periodes. Zolang de eigen node niet klaar is, mint de
+        miner gewoon via de pool hieronder. De node gebruikt 1 tot 3 GB geheugen en blijft bij de keten zolang de
+        stand op solo staat, ook als de miner gestopt is. Het adres moet een Orchard-ontvanger hebben (een gewoon
+        nu1-adres uit de Zecnero-wallet heeft dat).</p>
       <div class="cols">
         <label>Pool (host:poort)
           <input name="pool" type="text" spellcheck="false" autocapitalize="off">
@@ -170,6 +207,7 @@
       <li><strong>Eén ontwikkelaar.</strong> Het project is van één anonieme ontwikkelaar. Er is geen onafhankelijke controle (audit) van de code geweest.</li>
       <li><strong>Dunne markt.</strong> Er wordt weinig gehandeld. Een prijs op het scherm betekent niet dat je voor die prijs kunt verkopen.</li>
       <li><strong>De miner is code van een derde.</strong> Hij is hier zelf uit de broncode gebouwd en draait afgeschermd, zonder beheerrechten en zonder toegang tot je andere apps. Dat beperkt de schade, het maakt de code niet betrouwbaar.</li>
+      <li><strong>Solo is geluk.</strong> In de solo-stand kun je weken niets vinden. De eigen node en de brug zijn ook code van dezelfde ontwikkelaar, zelf gebouwd en net zo afgeschermd als de miner.</li>
       <li><strong>Alles hierboven is een schatting.</strong> Geen belofte en geen advies.</li>
     </ul>
     <p class="small">Processor en ingebouwde GPU delen samen 15 tot 25 watt. Draait Krakpot tegelijk op de GPU, dan gaan beide langzamer en klopt het ingevulde extra vermogen minder goed.</p>
@@ -179,6 +217,11 @@
     <details>
       <summary>Laatste regels van de miner</summary>
       <pre id="log"></pre>
+    </details>
+    <details id="node-logs" hidden>
+      <summary>Laatste regels van de eigen node en de brug</summary>
+      <pre id="node-log"></pre>
+      <pre id="bridge-log"></pre>
     </details>
     <p class="small" id="foot"></p>
   </section>

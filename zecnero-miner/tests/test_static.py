@@ -8,8 +8,10 @@ import os
 import re
 import unittest
 
+import control
 import helpers
 import minerd
+import noded
 import server
 import settings as cfg
 
@@ -42,6 +44,9 @@ COMPOSE = read(helpers.APP_DIR, "docker-compose.yml")
 MANIFEST = read(helpers.APP_DIR, "umbrel-app.yml")
 DOCKERFILE = read(helpers.ROOT, "Dockerfile")
 WORKFLOW = read(helpers.REPO, ".github", "workflows", "zecnero-miner.yml")
+NODE_WORKFLOW = read(helpers.REPO, ".github", "workflows", "zecnero-node.yml")
+NODE_DOCKERFILE = read(helpers.REPO, "zecnero-node", "Dockerfile")
+CONTAINERS = ("web", "miner", "node")
 README = read(helpers.APP_DIR, "README.md")
 FORBIDDEN_PORTS = {3036, 3333, 3334, 3335, 3336, 3456, 8433, 22557, 22558}
 
@@ -50,11 +55,11 @@ class Compose(unittest.TestCase):
     def setUp(self):
         self.svc = services(COMPOSE)
 
-    def test_drie_services(self):
-        self.assertEqual(set(self.svc), {"app_proxy", "web", "miner"})
+    def test_vier_services(self):
+        self.assertEqual(set(self.svc), {"app_proxy", "web", "miner", "node"})
 
-    def test_afscherming_van_beide_containers(self):
-        for name in ("web", "miner"):
+    def test_afscherming_van_alle_containers(self):
+        for name in CONTAINERS:
             lines = self.svc[name]
             with self.subTest(service=name):
                 self.assertIn('user: "1000:1000"', lines)
@@ -76,9 +81,9 @@ class Compose(unittest.TestCase):
             self.assertNotIn(bad, text, bad)
 
     def test_alleen_eigen_volume_onder_app_data(self):
-        mounts = [line[2:] for name in ("web", "miner") for line in self.svc[name]
+        mounts = [line[2:] for name in CONTAINERS for line in self.svc[name]
                   if line.startswith("- ") and ":/" in line and not line.startswith("- /tmp")]
-        self.assertEqual(len(mounts), 5)
+        self.assertEqual(len(mounts), 8)
         for m in mounts:
             self.assertTrue(m.startswith("${APP_DATA_DIR}/data/"), m)
             self.assertNotIn("..", m)
@@ -88,10 +93,31 @@ class Compose(unittest.TestCase):
         miner, web = self.svc["miner"], self.svc["web"]
         self.assertIn("- ${APP_DATA_DIR}/data/control:/control:ro", miner)
         self.assertIn("- ${APP_DATA_DIR}/data/status:/status", miner)
-        self.assertFalse(any("/state" in line for line in miner))
+        self.assertFalse(any("/state" in line or "/node" in line for line in miner))
         self.assertIn("- ${APP_DATA_DIR}/data/state:/state", web)
         self.assertIn("- ${APP_DATA_DIR}/data/control:/control", web)
         self.assertIn("- ${APP_DATA_DIR}/data/status:/status:ro", web)
+        self.assertIn("- ${APP_DATA_DIR}/data/node:/node:ro", web)
+
+    def test_node_ziet_alleen_de_opdracht_en_zijn_eigen_map(self):
+        node = self.svc["node"]
+        mounts = [line for line in node if line.startswith("- ${APP_DATA_DIR}")]
+        self.assertEqual(mounts, ["- ${APP_DATA_DIR}/data/control:/control:ro",
+                                  "- ${APP_DATA_DIR}/data/node:/node"])
+        self.assertIn('command: ["python3", "-I", "-u", "/app/noded.py"]', node)
+        self.assertIn("mem_limit: 3g", node)
+        self.assertIn("memswap_limit: 3g", node)
+        self.assertIn("cpus: 2", node)
+        self.assertFalse(any(line.startswith("cpu_shares") for line in node))
+        # zecnerod moet tijd hebben om de database netjes te sluiten (bewaker wacht 30 s).
+        grace = int(re.search(r"stop_grace_period: (\d+)s", "\n".join(node)).group(1))
+        self.assertGreater(grace, noded.STOP_WAIT_S + 10)
+
+    def test_brug_poort_en_naam_kloppen(self):
+        self.assertEqual(control.SOLO_BRIDGE_HOST, "cryptocode-zecnero-miner_node_1")
+        self.assertNotIn(control.SOLO_BRIDGE_PORT, FORBIDDEN_PORTS)
+        self.assertNotEqual(control.SOLO_BRIDGE_PORT, minerd.API_PORT)
+        self.assertNotIn(noded.RPC_PORT, FORBIDDEN_PORTS)
 
     def test_miner_is_ondergeschikt(self):
         miner = self.svc["miner"]
@@ -100,11 +126,11 @@ class Compose(unittest.TestCase):
         self.assertIn("mem_limit: 6g", miner)
         self.assertIn("memswap_limit: 6g", miner)                # geen swap erbij
 
-    def test_image_van_ghcr_en_voor_beide_gelijk(self):
-        images = [line.split(": ", 1)[1] for name in ("web", "miner") for line in self.svc[name]
+    def test_image_van_ghcr_en_voor_alle_gelijk(self):
+        images = [line.split(": ", 1)[1] for name in CONTAINERS for line in self.svc[name]
                   if line.startswith("image:")]
-        self.assertEqual(len(images), 2)
-        self.assertEqual(images[0], images[1])
+        self.assertEqual(len(images), 3)
+        self.assertEqual(len(set(images)), 1)
         self.assertRegex(images[0], r"^ghcr\.io/cryptocodes-labs/cryptocode-zecnero-miner:"
                                     r"\d+\.\d+\.\d+(@sha256:[0-9a-f]{64})?$")
         self.assertFalse(any(line.startswith("image:") for line in self.svc["app_proxy"]))
@@ -115,8 +141,11 @@ class Compose(unittest.TestCase):
         self.assertIn(f"APP_PORT: {server.PORT}", proxy)
 
     def test_datamappen_bestaan_in_de_app(self):
-        for sub in ("state", "control", "status"):
+        for sub in ("state", "control", "status", "node"):
             self.assertTrue(os.path.isfile(os.path.join(helpers.APP_DIR, "data", sub, ".gitkeep")), sub)
+
+    def test_keten_niet_in_de_backup(self):
+        self.assertIn("  - data/node\n", MANIFEST)
 
 
 class Manifest(unittest.TestCase):
@@ -143,7 +172,7 @@ class Manifest(unittest.TestCase):
         version = self.field("version")
         self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         self.assertEqual(version, server.APP_VERSION)
-        self.assertEqual(COMPOSE.count(f"cryptocode-zecnero-miner:{version}"), 2)
+        self.assertEqual(COMPOSE.count(f"cryptocode-zecnero-miner:{version}"), 3)
 
     def test_eerlijke_tekst(self):
         for word in ("GESTOPT", "schatting", "anonieme", "audit", "dunne markt", "seed", "3 minuten"):
@@ -155,10 +184,22 @@ class Docker(unittest.TestCase):
     def test_vaste_commit_en_vaste_basis(self):
         self.assertIn("ARG XMRIG_REF=c0c92364c96a261e087752a66787feb4445cf0e1", DOCKERFILE)
         froms = re.findall(r"^FROM (\S+)", DOCKERFILE, re.M)
-        self.assertEqual(len(froms), 2)
-        for f in froms:
+        self.assertEqual(froms[0], "${NODE_BIN}")
+        self.assertEqual(len(froms), 3)
+        for f in froms[1:]:
             self.assertRegex(f, r"^debian:trixie@sha256:[0-9a-f]{64}$")
         self.assertIn('test "$(git rev-parse HEAD)" = "$XMRIG_REF"', DOCKERFILE)
+
+    def test_node_programmas_op_vaste_digest(self):
+        m = re.search(r"^ARG NODE_BIN=(\S+)$", DOCKERFILE, re.M)
+        self.assertRegex(m.group(1), r"^ghcr\.io/cryptocodes-labs/zecnero-node-bin:"
+                                     r"\d+\.\d+\.\d+-\d+@sha256:[0-9a-f]{64}$")
+        version = read(helpers.REPO, "zecnero-node", "VERSION").strip()
+        self.assertIn(f"zecnero-node-bin:{version}@", m.group(1))
+        self.assertNotIn("@sha256:" + "0" * 64, m.group(1),
+                         "nog geen echte digest: eerst het node-image laten bouwen")
+        for check in ("/usr/local/bin/zecnerod --version", "/usr/local/bin/zecnero-bridge --version"):
+            self.assertIn(check, DOCKERFILE)
 
     def test_geen_dev_fee_en_geen_msr(self):
         self.assertIn("kDefaultDonateLevel", DOCKERFILE)
@@ -228,6 +269,41 @@ class Bouwstraat(unittest.TestCase):
         self.assertIn('FINGERPRINT="FFFC8AC02BF7B4B450B43B1F653209A344E75767"', sh)
         self.assertIn("VALIDSIG", sh)
         self.assertIn("set -euo pipefail", sh)
+
+
+class NodeBouw(unittest.TestCase):
+    def test_vaste_commits_uit_de_ondertekende_release(self):
+        self.assertIn("ARG ZECNEROD_REF=e5301a84218ff293fc4a1b89056e58bb61963d7c", NODE_DOCKERFILE)
+        self.assertIn("ARG BRIDGE_REF=5d6a69a121c1e87a803c74cf307b69395f9a666a", NODE_DOCKERFILE)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$ZECNEROD_REF"', NODE_DOCKERFILE)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$BRIDGE_REF"', NODE_DOCKERFILE)
+        froms = re.findall(r"^FROM (\S+)", NODE_DOCKERFILE, re.M)
+        self.assertRegex(froms[0], r"^rust:[\w.-]+@sha256:[0-9a-f]{64}$")
+        self.assertEqual(froms[1], "scratch")
+
+    def test_geen_ingebouwde_miner_en_vaste_afhankelijkheden(self):
+        code = "\n".join(code_lines(NODE_DOCKERFILE))
+        self.assertIn('--features "default-release-binaries mainnet-release"', code)
+        self.assertNotIn("--features internal-miner", code)
+        self.assertNotIn('"internal-miner', code)
+        self.assertGreaterEqual(code.count("--locked"), 2)
+        for bad in ("curl", "wget", "ADD ", "--bench", "stratum", "check-template", "start"):
+            self.assertNotIn(bad, code, bad)
+
+    def test_bouwstraat_van_de_node(self):
+        uses = re.findall(r"uses:\s*(\S+)", NODE_WORKFLOW)
+        self.assertGreaterEqual(len(uses), 2)
+        for u in uses:
+            self.assertRegex(u, r"^[\w./-]+@[0-9a-f]{40}$", u)
+        self.assertIn("permissions:\n  contents: read\n", NODE_WORKFLOW)
+        self.assertEqual(NODE_WORKFLOW.count("packages: write"), 1)
+        self.assertEqual(NODE_WORKFLOW.count("persist-credentials: false"), NODE_WORKFLOW.count("actions/checkout@"))
+        self.assertIn("refs/heads/master", NODE_WORKFLOW)
+        self.assertIn("herkomst.sh zecnero-node/Dockerfile", NODE_WORKFLOW)
+        scripts = "\n".join(code_lines(NODE_WORKFLOW))
+        for bad in ("stratum", "--bench", "pool.zecnero.org", "--privileged", "zecnerod start",
+                    "check-template", "docker run"):
+            self.assertNotIn(bad, scripts, bad)
 
 
 class Leesmij(unittest.TestCase):

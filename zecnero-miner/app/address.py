@@ -109,6 +109,167 @@ def validate_address(s):
     return True, a
 
 
+# --- unified address uitpakken (ZIP 316) ----------------------------------
+# Een unified address bevat één of meer ontvangers (transparant, Sapling,
+# Orchard), door elkaar gehusseld met F4Jumble. De eigen node betaalt een
+# gevonden blok uit via de Orchard-ontvanger. Zonder Orchard-ontvanger kan de
+# solo-stand dus niet. Dit pakt het adres uit om dat na te kijken; het vraagt
+# geen sleutel en kan niets uitgeven.
+
+TYPECODE_P2PKH, TYPECODE_P2SH, TYPECODE_SAPLING, TYPECODE_ORCHARD = 0x00, 0x01, 0x02, 0x03
+_RECEIVER_LEN = {TYPECODE_P2PKH: 20, TYPECODE_P2SH: 20, TYPECODE_SAPLING: 43, TYPECODE_ORCHARD: 43}
+
+
+def _convertbits(data, frombits, tobits, pad):
+    acc, bits, out = 0, 0, []
+    maxv = (1 << tobits) - 1
+    for v in data:
+        if v < 0 or v >> frombits:
+            raise ValueError("ongeldige waarde")
+        acc = (acc << frombits) | v
+        bits += frombits
+        while bits >= tobits:
+            bits -= tobits
+            out.append((acc >> bits) & maxv)
+    if pad:
+        if bits:
+            out.append((acc << (tobits - bits)) & maxv)
+    elif bits >= frombits or ((acc << (tobits - bits)) & maxv):
+        raise ValueError("ongeldige opvulling")
+    return out
+
+
+def _f4_h(i, u, length):
+    import hashlib
+    return hashlib.blake2b(u, digest_size=length, person=b"UA_F4Jumble_H" + bytes([i, 0, 0])).digest()
+
+
+def _f4_g(i, u, length):
+    import hashlib
+    out = b""
+    j = 0
+    while len(out) < length:
+        out += hashlib.blake2b(u, digest_size=64,
+                               person=b"UA_F4Jumble_G" + bytes([i]) + j.to_bytes(2, "little")).digest()
+        j += 1
+    return out[:length]
+
+
+def _xor(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def f4jumble(m: bytes) -> bytes:
+    if not 48 <= len(m) <= 4194368:
+        raise ValueError("verkeerde lengte")
+    ll = min(64, len(m) // 2)
+    lr = len(m) - ll
+    a, b = m[:ll], m[ll:]
+    x = _xor(b, _f4_g(0, a, lr))
+    y = _xor(a, _f4_h(0, x, ll))
+    d = _xor(x, _f4_g(1, y, lr))
+    c = _xor(y, _f4_h(1, d, ll))
+    return c + d
+
+
+def f4jumble_inv(m: bytes) -> bytes:
+    if not 48 <= len(m) <= 4194368:
+        raise ValueError("verkeerde lengte")
+    ll = min(64, len(m) // 2)
+    lr = len(m) - ll
+    c, d = m[:ll], m[ll:]
+    y = _xor(c, _f4_h(1, d, ll))
+    x = _xor(d, _f4_g(1, y, lr))
+    a = _xor(y, _f4_h(0, x, ll))
+    b = _xor(x, _f4_g(0, a, lr))
+    return a + b
+
+
+def _compact_size(buf, pos):
+    if pos >= len(buf):
+        raise ValueError("afgekapt")
+    first = buf[pos]
+    if first < 0xFD:
+        return first, pos + 1
+    size = {0xFD: 2, 0xFE: 4, 0xFF: 8}[first]
+    if pos + 1 + size > len(buf):
+        raise ValueError("afgekapt")
+    value = int.from_bytes(buf[pos + 1:pos + 1 + size], "little")
+    if value < {2: 0xFD, 4: 0x10000, 8: 0x100000000}[size]:
+        raise ValueError("niet de kortste vorm")
+    return value, pos + 1 + size
+
+
+def ua_receivers(address: str, hrp: str = ADDRESS_HRP) -> dict:
+    """De ontvangers in een unified address: {typecode: bytes}. ValueError als
+    het geen geldig unified address met dit voorvoegsel is."""
+    if not isinstance(address, str) or address != address.lower():
+        raise ValueError("geen adres in kleine letters")
+    sep = address.rfind("1")
+    if address[:sep] != hrp:
+        raise ValueError("verkeerd voorvoegsel")
+    try:
+        data = [CHARSET.index(c) for c in address[sep + 1:]]
+    except ValueError:
+        raise ValueError("ongeldig teken") from None
+    if len(data) < 6 or not bech32m_checksum_ok(hrp, data):
+        raise ValueError("controlesom klopt niet")
+    raw = bytes(_convertbits(data[:-6], 5, 8, False))
+    plain = f4jumble_inv(raw)
+    padding = hrp.encode("ascii").ljust(16, b"\0")
+    if plain[-16:] != padding:
+        raise ValueError("opvulling klopt niet")
+    body, pos, out, last = plain[:-16], 0, {}, -1
+    while pos < len(body):
+        typecode, pos = _compact_size(body, pos)
+        length, pos = _compact_size(body, pos)
+        if pos + length > len(body):
+            raise ValueError("afgekapt")
+        if typecode in out or typecode <= last:
+            raise ValueError("ontvangers in verkeerde volgorde of dubbel")
+        if typecode in _RECEIVER_LEN and length != _RECEIVER_LEN[typecode]:
+            raise ValueError("ontvanger met verkeerde lengte")
+        out[typecode] = body[pos:pos + length]
+        pos += length
+        last = typecode
+    if not out:
+        raise ValueError("geen ontvangers")
+    return out
+
+
+def ua_encode(receivers: dict, hrp: str) -> str:
+    """Maak een unified address van ontvangers. Alleen voor tests en de
+    proefstart op regtest: de app maakt zelf nooit een adres voor de gebruiker."""
+    body = b""
+    for typecode in sorted(receivers):
+        value = receivers[typecode]
+        if typecode >= 0xFD or len(value) >= 0xFD:
+            raise ValueError("te groot voor deze eenvoudige encoder")
+        body += bytes([typecode, len(value)]) + value
+    raw = f4jumble(body + hrp.encode("ascii").ljust(16, b"\0"))
+    return bech32m_encode(hrp, _convertbits(raw, 8, 5, True))
+
+
+def has_orchard_receiver(address: str) -> bool:
+    try:
+        return TYPECODE_ORCHARD in ua_receivers(address)
+    except ValueError:
+        return False
+
+
+def validate_solo_address(s):
+    """Voor de solo-stand: een geldig adres mét Orchard-ontvanger.
+    Geeft (True, adres) of (False, reden)."""
+    ok, res = validate_address(s)
+    if not ok:
+        return ok, res
+    if not has_orchard_receiver(res):
+        return False, ("Dit adres heeft geen Orchard-ontvanger. De eigen node betaalt een gevonden blok "
+                       "alleen uit naar een unified adres met Orchard (zoals de Zecnero-wallet het maakt). "
+                       "Gebruik zo'n adres, of blijf bij de pool.")
+    return True, res
+
+
 def validate_pool(s):
     """host:poort, alleen kleine letters, cijfers, punt en streepje. Zo kan de
     waarde nooit als losse optie bij de miner terechtkomen."""

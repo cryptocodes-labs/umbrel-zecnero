@@ -16,7 +16,6 @@ teruggeeft wordt gecontroleerd en ingekort.
 
 import collections
 import os
-import re
 import secrets
 import signal
 import subprocess
@@ -29,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # nodig met pyt
 import address as addr
 import control
 import sources
-from util import host_uptime, write_json
+from util import clean_line, host_uptime, write_json
 
 MINER_BIN = "/usr/local/bin/xmrig-zecnero"
 CONTROL_DIR = "/control"
@@ -46,9 +45,7 @@ BACKOFF_FIRST_S = 30
 BACKOFF_MAX_S = 600
 STABLE_AFTER_S = 600
 LOG_LINES = 40
-
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+BRIDGE_ERROR_EVERY_S = 300
 
 try:                                    # alleen op Linux; op een Mac (tests) niet
     import ctypes as _ctypes
@@ -57,28 +54,36 @@ except Exception:
     _LIBC = None
 
 
-def clean_line(raw: bytes, secret: str = "") -> str:
-    """Eén regel uitvoer van de miner: kleurcodes en stuurtekens eruit, ingekort."""
-    s = raw.decode("utf-8", "replace")
-    s = _ANSI_RE.sub("", s)
-    s = _CTRL_RE.sub("", s).strip()
-    if secret:
-        s = s.replace(secret, "…")
-    return s[:300]
+def _pool_args(url, user, tls, fingerprint):
+    """Eén pool op de opdrachtregel. De miner hangt -u, -p, --keepalive, --tls
+    en --tls-fingerprint aan de laatst genoemde -o; daarom staan ze direct erna."""
+    args = ["-o", url, "-u", user, "-p", "x", "--keepalive"]
+    if tls:
+        args.append("--tls")
+        if fingerprint:
+            args.append(f"--tls-fingerprint={fingerprint}")
+    return args
 
 
 def build_argv(miner_bin, job, token, api_port=API_PORT, extra=()):
     """De opdrachtregel van de miner. job komt uit control.read en is dus al
-    gecontroleerd; pool en adres kunnen geen losse optie zijn."""
+    gecontroleerd; pool en adres kunnen geen losse optie zijn.
+
+    Solo: eerst de brug van de eigen node, daarna de pool als reserve. Lukt de
+    brug vijf keer niet (de node is nog niet klaar of is uitgezet), dan gaat de
+    miner naar de pool, en zodra de brug weer werk heeft terug. Beide minen
+    dezelfde keten, dus het rekengeheugen hoeft niet opnieuw opgebouwd."""
     argv = [
         miner_bin,
         "--no-color",
         "--donate-level=0",                 # geen dev fee
         "-a", ALGO,
-        "-o", job["pool"],
-        "-u", f"{job['address']}.{control.WORKER_NAME}",
-        "-p", "x",
-        "--keepalive",
+    ]
+    if job.get("mode") == "solo":
+        # De brug negeert de gebruikersnaam: de node betaalt zelf naar het adres.
+        argv += _pool_args(control.SOLO_BRIDGE, control.WORKER_NAME, False, "")
+    argv += _pool_args(job["pool"], f"{job['address']}.{control.WORKER_NAME}", job["tls"], job["fingerprint"])
+    argv += [
         f"--threads={job['threads']}",
         f"--randomx-init={job['threads']}",
         "--cpu-priority=0",                 # 0 = laagste (idle)
@@ -91,10 +96,6 @@ def build_argv(miner_bin, job, token, api_port=API_PORT, extra=()):
         "--retries=5",
         "--retry-pause=10",
     ]
-    if job["tls"]:
-        argv.append("--tls")
-        if job["fingerprint"]:
-            argv.append(f"--tls-fingerprint={job['fingerprint']}")
     argv.extend(extra)
     return argv
 
@@ -218,12 +219,22 @@ class MinerDaemon:
             self.log.append(time.strftime("%H:%M:%S ") + "[bewaker] " + text[:280])
 
     def _reader(self, proc, secret):
+        last_bridge_error = 0.0
         try:
             for raw in iter(proc.stdout.readline, b""):
                 line = clean_line(raw, secret)
-                if line:
-                    with self._log_lock:
-                        self.log.append(line)
+                if not line:
+                    continue
+                # Zolang de eigen node niet klaar is, probeert de miner elke 10 s
+                # de brug. Eén regel per 5 minuten is genoeg.
+                if f"[{control.SOLO_BRIDGE}]" in line and "error" in line:
+                    now = time.monotonic()
+                    if now - last_bridge_error < BRIDGE_ERROR_EVERY_S:
+                        continue
+                    last_bridge_error = now
+                    line += "  (de eigen node is nog niet klaar; de miner werkt zolang via de pool)"
+                with self._log_lock:
+                    self.log.append(line)
         except Exception:
             pass
 
@@ -251,7 +262,8 @@ class MinerDaemon:
         self.started = now
         self.summary = None
         self.last_api = now
-        self.note(f"Miner gestart met {job['threads']} threads op {job['pool']}.")
+        where = (f"de eigen node (reserve: {job['pool']})" if job.get("mode") == "solo" else job["pool"])
+        self.note(f"Miner gestart met {job['threads']} threads op {where}.")
         threading.Thread(target=self._reader, args=(self.proc, self.token), daemon=True).start()
 
     def _stop(self, why):
@@ -319,8 +331,10 @@ class MinerDaemon:
             elif not control.same_job(self.job, desired):
                 self._stop("instellingen gewijzigd")
 
+        started_now = False
         if want and self.proc is None and now >= self.next_try:
             self._start(desired, now)
+            started_now = True
 
         if self.proc is not None:
             if now - self.last_api >= API_EVERY_S:
@@ -351,7 +365,8 @@ class MinerDaemon:
             wait = max(0, int(self.next_try - now))
             self.reason = f"{self.last_exit or 'De miner draait niet.'} Nieuwe poging over {wait} s."
 
-        if self.state != self.last_state or now - self.last_status >= STATUS_EVERY_S:
+        # Na een (her)start meteen: dan ziet het dashboard de nieuwe stand (pool of solo) direct.
+        if started_now or self.state != self.last_state or now - self.last_status >= STATUS_EVERY_S:
             self.write_status(now, desired, grace)
         return self.state
 
@@ -368,6 +383,7 @@ class MinerDaemon:
             "grace_left_s": int(grace),
             "host_uptime_s": int(up) if up is not None else None,
             "threads": self.job["threads"] if self.job else None,
+            "mode": self.job.get("mode", "pool") if self.job else None,
             "pool": self.job["pool"] if self.job else None,
             "tls": self.job["tls"] if self.job else None,
             "running": self.proc is not None,
@@ -401,18 +417,28 @@ class MinerDaemon:
 
 
 def dry_run_check(miner_bin=MINER_BIN):
-    """Proefstart voor de containertest: de echte opdrachtregel met --dry-run.
-    De miner controleert dan alleen of hij de opties begrijpt en stopt meteen.
-    Er wordt geen verbinding gemaakt en niet gemined."""
+    """Proefstart voor de containertest: de echte opdrachtregels (pool en solo)
+    met --dry-run. De miner controleert dan alleen of hij de opties begrijpt en
+    stopt meteen. Er wordt geen verbinding gemaakt en niet gemined."""
     fake_address = addr.bech32m_encode(addr.ADDRESS_HRP, [0] * 98)
-    job = {"address": fake_address, "pool": addr.OFFICIAL_POOL, "tls": True,
-           "fingerprint": addr.OFFICIAL_FINGERPRINT, "threads": 1}
-    argv = build_argv(miner_bin, job, secrets.token_hex(16), extra=("--dry-run",))
-    r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       timeout=60, cwd="/tmp", env={"HOME": "/tmp", "PATH": "/usr/bin:/bin"})
-    for raw in (r.stdout or b"").splitlines()[-25:]:
-        print(clean_line(raw))
-    return r.returncode
+    worst = 0
+    for mode in ("pool", "solo"):
+        job = {"mode": mode, "address": fake_address, "pool": addr.OFFICIAL_POOL, "tls": True,
+               "fingerprint": addr.OFFICIAL_FINGERPRINT, "threads": 1}
+        argv = build_argv(miner_bin, job, secrets.token_hex(16), extra=("--dry-run",))
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=60, cwd="/tmp", env={"HOME": "/tmp", "PATH": "/usr/bin:/bin"})
+        out = r.stdout or b""
+        print(f"--- proefstart {mode}: code {r.returncode}")
+        for raw in out.splitlines()[-25:]:
+            print(clean_line(raw))
+        rc = r.returncode
+        # De miner moet in de solo-stand twee pools zien, de brug eerst.
+        if rc == 0 and mode == "solo" and not (b"POOL #2" in out and control.SOLO_BRIDGE.encode() in out):
+            print("FOUT: de solo-opdrachtregel geeft niet de brug én de pool")
+            rc = 1
+        worst = worst or rc
+    return worst
 
 
 def main(argv):

@@ -1,0 +1,4 @@
+{
+ "_bron": "zcash-test-vectors, orchard_key_components.json, eerste regel: default_d || default_pk_d. Een echte Orchard-ontvanger (afgeleid van een openbare testsleutel), alleen voor regtest.",
+ "orchard_raw_addr": "8ff3386971cb64b8e7789908dd8ebd7de92a68e586a34db8fea999efd2016fae76750afae7ee941646bcb9"
+}

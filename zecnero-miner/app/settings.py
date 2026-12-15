@@ -8,9 +8,11 @@ import address as addr
 from util import read_json, to_float, write_json
 
 THREADS_MIN, THREADS_MAX, THREADS_DEFAULT = 1, 12, 4
+MODES = ("pool", "solo")
 
 DEFAULTS = {
     "address": "",
+    "mode": "pool",            # "solo" = eigen node; de pool blijft dan de reserve
     "pool": addr.OFFICIAL_POOL,
     "pool_tls": True,
     "pool_fingerprint": addr.OFFICIAL_FINGERPRINT,
@@ -99,6 +101,12 @@ def clean(raw, base=None):
         else:
             errors["pool_fingerprint"] = res
 
+    if "mode" in raw:
+        if raw["mode"] in MODES:
+            new["mode"] = raw["mode"]
+        else:
+            errors["mode"] = "Kies pool of solo."
+
     if "threads" in raw:
         n = _to_int(raw["threads"])
         if n is None or not (THREADS_MIN <= n <= THREADS_MAX):
@@ -144,6 +152,16 @@ def clean(raw, base=None):
     if not new["pool_tls"]:
         new["pool_fingerprint"] = ""
 
+    # Solo met de eigen node kan alleen met een adres met Orchard-ontvanger:
+    # daar betaalt de node een gevonden blok naartoe.
+    if not errors and new["mode"] == "solo":
+        if not new["address"]:
+            errors["mode"] = "Vul eerst je uitbetaaladres in; de eigen node betaalt daarnaar uit."
+        else:
+            ok, res = addr.validate_solo_address(new["address"])
+            if not ok:
+                errors["address" if "address" in raw else "mode"] = res
+
     if errors:
         return cur, errors
     return new, {}
@@ -169,6 +187,10 @@ def load(path):
 
 def save(path, settings):
     write_json(path, {k: settings[k] for k in DEFAULTS})
+
+
+def is_solo(settings) -> bool:
+    return settings.get("mode") == "solo"
 
 
 def uses_official_pool(settings) -> bool:
