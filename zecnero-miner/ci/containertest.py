@@ -167,7 +167,7 @@ def main():
         check("miner: /control alleen-lezen", sh("docker", "exec", miner, "touch", "/control/x", check=False).returncode != 0)
         check("miner: /state bestaat daar niet", sh("docker", "exec", miner, "ls", "/state", check=False).returncode != 0)
         check("web: /status alleen-lezen", sh("docker", "exec", web, "touch", "/status/x", check=False).returncode != 0)
-        check("miner: laagste gewicht en grenzen", mi["HostConfig"]["CpuShares"] == 2 and mi["HostConfig"]["Memory"] == 3 * 1024 ** 3
+        check("miner: laagste gewicht en grenzen", mi["HostConfig"]["CpuShares"] == 2 and mi["HostConfig"]["Memory"] == 6 * 1024 ** 3
               and mi["HostConfig"]["NanoCpus"] == cpus * 10 ** 9, str({k: mi["HostConfig"][k] for k in ("CpuShares", "Memory", "NanoCpus")}))
 
         # --- het programma zelf: alleen versie en proefstart, nooit minen

@@ -35,7 +35,7 @@ niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
 - **Laagste prioriteit**: XMRig `cpu-priority 0`, `nice 19`, `SCHED_IDLE` en
   het laagste Docker-gewicht (`cpu_shares: 2`). Zodra iets anders de processor
   wil, krijgt dat voorrang.
-- **Geheugengrens 3 GB**, zonder swap erbij.
+- **Geheugengrens 6 GB**, zonder swap erbij.
 - **Geen dev fee.** In de broncode staat de donatie op 0 (standaard en
   minimum); de bouw stopt als dat ooit anders is. De miner start bovendien met
   `--donate-level=0`.

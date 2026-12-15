@@ -97,8 +97,8 @@ class Compose(unittest.TestCase):
         miner = self.svc["miner"]
         self.assertIn("cpu_shares: 2", miner)
         self.assertIn(f"cpus: {cfg.THREADS_MAX}", miner)          # plafond = hoogste instelling
-        self.assertIn("mem_limit: 3g", miner)
-        self.assertIn("memswap_limit: 3g", miner)                # geen swap erbij
+        self.assertIn("mem_limit: 6g", miner)
+        self.assertIn("memswap_limit: 6g", miner)                # geen swap erbij
 
     def test_image_van_ghcr_en_voor_beide_gelijk(self):
         images = [line.split(": ", 1)[1] for name in ("web", "miner") for line in self.svc[name]

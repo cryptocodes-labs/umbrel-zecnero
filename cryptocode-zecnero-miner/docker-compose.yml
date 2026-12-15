@@ -60,11 +60,11 @@ services:
     #   op precies zoveel processorkernen als jij instelt (standaard 4) en
     #   start hem met nice 19 en SCHED_IDLE. Een compose-bestand kan een
     #   instelling uit het dashboard niet volgen, vandaar deze twee lagen.
-    # - 3 GB geheugen, zonder swap erbij. RandomX gebruikt ruim 2 GB.
+    # - 6 GB geheugen, zonder swap erbij. RandomX gebruikt ruim 2 GB.
     cpu_shares: 2
     cpus: 8
-    mem_limit: 3g
-    memswap_limit: 3g
+    mem_limit: 6g
+    memswap_limit: 6g
     ulimits:
       core: 0
     volumes:

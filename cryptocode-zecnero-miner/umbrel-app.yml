@@ -8,7 +8,7 @@ icon: https://raw.githubusercontent.com/cryptocodes-labs/umbrel-zecnero/master/c
 description: >-
   Mint Zecnero (ZMR, algoritme rx/zecnero2) op de processor van je Umbrel en
   blijft daarbij ondergeschikt aan de rest: laagste prioriteit, standaard 4
-  threads, een geheugengrens van 3 GB en de eerste 15 minuten na het opstarten
+  threads, een geheugengrens van 6 GB en de eerste 15 minuten na het opstarten
   doet hij niets.
 
 
