@@ -44,6 +44,7 @@ COMPOSE = read(helpers.APP_DIR, "docker-compose.yml")
 MANIFEST = read(helpers.APP_DIR, "umbrel-app.yml")
 DOCKERFILE = read(helpers.ROOT, "Dockerfile")
 WORKFLOW = read(helpers.REPO, ".github", "workflows", "zecnero-miner.yml")
+MAC_DOCKERFILE = read(helpers.ROOT, "Dockerfile.mac")
 NODE_WORKFLOW = read(helpers.REPO, ".github", "workflows", "zecnero-node.yml")
 NODE_DOCKERFILE = read(helpers.REPO, "zecnero-node", "Dockerfile")
 CONTAINERS = ("web", "miner", "node")
@@ -239,9 +240,10 @@ class Bouwstraat(unittest.TestCase):
 
     def test_rechten_zo_klein_mogelijk(self):
         self.assertIn("permissions:\n  contents: read\n", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("packages: write"), 1)
+        # Alleen de twee jobs die een image uitbrengen mogen schrijven.
+        self.assertEqual(WORKFLOW.count("packages: write"), 2)
         self.assertEqual(WORKFLOW.count("persist-credentials: false"), WORKFLOW.count("actions/checkout@"))
-        image_job = WORKFLOW.split("\n  image:\n")[1]
+        image_job = WORKFLOW.split("\n  image:\n")[1].split("\n  mac-image:\n")[0]
         self.assertIn("packages: write", image_job)
         self.assertIn("needs: [container]", image_job)
         self.assertIn("refs/heads/master", image_job)
@@ -260,9 +262,31 @@ class Bouwstraat(unittest.TestCase):
         self.assertIn("--proefstart", test)
 
     def test_alleen_amd64_en_geen_overschrijven(self):
-        self.assertIn("platforms: linux/amd64", WORKFLOW)
-        self.assertNotIn("arm64", WORKFLOW)
-        self.assertIn("Bestaat deze versie al?", WORKFLOW)
+        before_mac, mac_job = WORKFLOW.split("\n  # Voor de Mac (Apple-chip)")
+        # Het image voor de Umbrel: alleen amd64.
+        self.assertIn("platforms: linux/amd64", before_mac)
+        self.assertNotIn("arm64", before_mac.split("\njobs:\n")[1])
+        self.assertIn("Bestaat deze versie al?", before_mac)
+        # De Mac-versie: alleen arm64, alleen Dockerfile.mac, eigen tag, nooit overschrijven.
+        self.assertIn("runs-on: ubuntu-24.04-arm", mac_job)
+        self.assertIn("--platform linux/arm64 -f zecnero-miner/Dockerfile.mac", mac_job)
+        self.assertNotIn("amd64", mac_job)
+        self.assertIn("Bestaat deze versie al?", mac_job)
+        self.assertIn(":${{ steps.v.outputs.version }}-mac", mac_job)
+        self.assertEqual(mac_job.count("refs/heads/master"), 3)   # inloggen, controleren, uitbrengen
+        self.assertIn("needs: [test, herkomst]", mac_job)
+        self.assertIn("herkomst.sh zecnero-miner/Dockerfile.mac", WORKFLOW)
+
+    def test_mac_versie_zelfde_bron_en_afscherming(self):
+        ref = re.search(r"^ARG XMRIG_REF=([0-9a-f]{40})$", DOCKERFILE, re.M).group(1)
+        self.assertIn(f"ARG XMRIG_REF={ref}\n", MAC_DOCKERFILE)
+        self.assertEqual(re.findall(r"^FROM (\S+)", MAC_DOCKERFILE, re.M)[1],
+                         re.findall(r"^FROM (\S+)", DOCKERFILE, re.M)[-1])
+        for must in ("kDefaultDonateLevel", "kMinimumDonateLevel", '"rx/zecnero2"', "-DWITH_MSR=OFF",
+                     "USER 1000:1000", 'test "$(git rev-parse HEAD)" = "$XMRIG_REF"'):
+            self.assertIn(must, MAC_DOCKERFILE)
+        for bad in ("nodebin", "zecnerod", "zecnero-bridge", "--bench", "march=native"):
+            self.assertNotIn(bad, MAC_DOCKERFILE)
 
     def test_herkomst_gebruikt_de_release_sleutel(self):
         sh = read(helpers.ROOT, "ci", "herkomst.sh")

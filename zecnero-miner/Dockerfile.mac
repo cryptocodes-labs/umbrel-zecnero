@@ -1,0 +1,56 @@
+# Zecnero Miner voor de Mac (Apple-chip): linux/arm64, zonder eigen node.
+#
+# Zelfde broncode en zelfde vaste commit als het image voor de Umbrel
+# (Dockerfile), met dezelfde controles: geen dev fee, het algoritme van Zecnero
+# moet erin zitten, en de bouwstraat controleert de handtekening van de
+# officiële release (ci/herkomst.sh). De eigen node en de brug zijn er niet:
+# die bestaan alleen voor amd64. Op de Mac mint de miner dus alleen via de pool.
+#
+# Draait op de Mac in Apple's programma 'container': elke container is daar een
+# eigen kleine Linux-VM, zonder toegang tot de bestanden van de Mac.
+
+FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake git ca-certificates libuv1-dev libssl-dev libhwloc-dev \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+ARG XMRIG_REPO=https://gitlab.com/zecnero/xmrig-zecnero.git
+ARG XMRIG_REF=c0c92364c96a261e087752a66787feb4445cf0e1
+RUN git init -q . \
+ && git remote add origin "$XMRIG_REPO" \
+ && git fetch -q --depth 1 origin "$XMRIG_REF" \
+ && git checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$XMRIG_REF"
+RUN grep -Eq 'kDefaultDonateLevel[[:space:]]*=[[:space:]]*0;' src/donate.h \
+ && grep -Eq 'kMinimumDonateLevel[[:space:]]*=[[:space:]]*0;' src/donate.h \
+ && grep -q '"rx/zecnero2"' src/base/crypto/Algorithm.cpp
+# Alleen bouwen voor arm64: de JIT van RandomX bestaat hier voor arm64, en
+# zonder JIT mint deze miner niet. CMake kiest zelf -march=armv8-a+crypto.
+RUN test "$(uname -m)" = "aarch64" \
+ && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+      -DWITH_OPENCL=OFF -DWITH_CUDA=OFF -DWITH_MSR=OFF -DWITH_DMI=OFF \
+      -DWITH_ZECNERO_TESTS=OFF -DWITH_EMBEDDED_CONFIG=OFF \
+ && cmake --build build -j"$(nproc)" \
+ && test -x build/xmrig-zecnero \
+ && strip build/xmrig-zecnero \
+ # Alleen de versie opvragen: hier wordt nooit gerekend of verbonden.
+ && build/xmrig-zecnero --version | tee /src/version.txt \
+ && grep -q 'XMRig 6\.26\.0-zmr' /src/version.txt
+
+FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 ca-certificates libuv1t64 libssl3t64 libhwloc15 libstdc++6 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/build/xmrig-zecnero /usr/local/bin/xmrig-zecnero
+COPY app/ /app/
+RUN chmod 0755 /usr/local/bin/xmrig-zecnero \
+ && /usr/local/bin/xmrig-zecnero --version >/dev/null \
+ && python3 -I -m compileall -q /app \
+ && test ! -e /app/config.json && test ! -e /usr/local/bin/config.json
+ENV HOME=/tmp
+# Nooit als root.
+USER 1000:1000
+WORKDIR /tmp
+EXPOSE 3838
+STOPSIGNAL SIGTERM
+CMD ["python3", "-I", "-u", "/app/server.py"]

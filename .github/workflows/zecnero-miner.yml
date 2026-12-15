@@ -57,6 +57,8 @@ jobs:
           persist-credentials: false
       - name: Handtekening en commit van de officiële release
         run: bash zecnero-miner/ci/herkomst.sh zecnero-miner/Dockerfile
+      - name: Zelfde controle voor de Mac-versie
+        run: bash zecnero-miner/ci/herkomst.sh zecnero-miner/Dockerfile.mac
 
   container:
     needs: [test, herkomst]
@@ -129,3 +131,51 @@ jobs:
         run: |
           echo "Zet dit achter de versie in cryptocode-zecnero-miner/docker-compose.yml (drie keer):"
           echo "ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}@${{ steps.push.outputs.digest }}"
+
+  # Voor de Mac (Apple-chip): hetzelfde image zonder eigen node, voor linux/arm64,
+  # gebouwd op een arm64-machine van GitHub. Ook hier alleen --version; de miner
+  # mint hier nooit. Komt in hetzelfde pakket met de tag <versie>-mac.
+  mac-image:
+    needs: [test, herkomst]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Bouwen uit de broncode voor arm64 (vraagt alleen --version op)
+        run: |
+          docker build --platform linux/arm64 -f zecnero-miner/Dockerfile.mac -t zecnero-miner-mac:test zecnero-miner
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --network none \
+            --entrypoint /usr/local/bin/xmrig-zecnero zecnero-miner-mac:test --version
+          test "$(docker run --rm --network none --entrypoint id zecnero-miner-mac:test -u)" = "1000"
+      - name: Versie uit het manifest
+        id: v
+        run: echo "version=$(grep '^version:' cryptocode-zecnero-miner/umbrel-app.yml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Bestaat deze versie al?
+        id: exists
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          if docker manifest inspect "ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}-mac" >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "Mac-versie ${{ steps.v.outputs.version }} bestaat al; niet opnieuw bouwen."
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Naar het register en vingerafdruk tonen
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.exists.outputs.yes != 'true'
+        run: |
+          ref="ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}-mac"
+          docker tag zecnero-miner-mac:test "$ref"
+          docker push "$ref" | tee push.log
+          echo "Vingerafdruk voor de Mac:"
+          echo "$ref@$(grep -o 'digest: sha256:[0-9a-f]\{64\}' push.log | cut -d' ' -f2)"
