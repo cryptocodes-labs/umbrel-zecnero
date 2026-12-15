@@ -3,7 +3,7 @@
 
 - Leest de opdracht van het dashboard uit /control (alleen-lezen) en start of
   stopt xmrig-zecnero als kindproces. Geen docker socket, geen netwerkpoort.
-- Na het opstarten van de Umbrel gebeurt er 15 minuten niets.
+- Na het opstarten van de Umbrel gebeurt er 3 minuten niets.
 - De miner draait op de laagste prioriteit (nice 19 en SCHED_IDLE) en op een
   vast aantal processorkernen. Lukt dat instellen niet, dan start hij niet.
 - De statuspagina van de miner (XMRig HTTP API) luistert alleen op 127.0.0.1
@@ -35,7 +35,7 @@ MINER_BIN = "/usr/local/bin/xmrig-zecnero"
 CONTROL_DIR = "/control"
 STATUS_DIR = "/status"
 STATUS_FILE = "status.json"
-BOOT_GRACE_S = 15 * 60
+BOOT_GRACE_S = 3 * 60
 ALGO = "rx/zecnero2"
 API_HOST = "127.0.0.1"
 API_PORT = 18650

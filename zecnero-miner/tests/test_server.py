@@ -81,13 +81,13 @@ class Basis(unittest.TestCase):
     def desired(self):
         return control.read(os.path.join(self.dirs["control"], control.DESIRED_FILE))
 
-    def miner_reports(self, hs=1000.0, state="DRAAIT"):
+    def miner_reports(self, hs=1000.0, state="DRAAIT", best=None):
         """Zet een statusbestand neer zoals de miner-container dat schrijft."""
         st = {"v": 1, "ts": self.clock(), "state": state, "reason": "", "desired_run": True,
               "grace_left_s": 0, "threads": 4, "pool": "stratum.zecnero.org:3334", "tls": True,
               "running": state == "DRAAIT", "fails": 0, "miner_version": "XMRig 6.26.0-zmr",
               "miner_version_error": "", "log": ["net use pool"],
-              "miner": {"hashrate": [hs, hs, hs], "shares_good": 41, "shares_total": 42,
+              "miner": {"hashrate": [hs, hs, hs], "shares_good": 41, "shares_total": 42, "best_diff": best,
                         "pool": "stratum.zecnero.org:3334", "version": "6.26.0-zmr"}}
         with open(os.path.join(self.dirs["status"], "status.json"), "w") as f:
             json.dump(st, f)
@@ -245,6 +245,41 @@ class Bewaren(Basis):
         self.assertEqual(a.settings["ntfy_topic"], "heel-geheim-onderwerp")
         a.update_settings({"ntfy_topic": ""})
         self.assertFalse(a.status()["settings"]["ntfy_set"])
+
+
+class BesteShare(Basis):
+    def test_hoogste_blijft_bewaard_ook_na_een_herstart(self):
+        a = self.started()
+        self.assertIsNone(a.status()["best_share"])
+        self.miner_reports(best=5_000_000)
+        a.observe()
+        first = self.clock()
+        self.assertEqual((a.status()["best_share"], a.status()["best_share_ts"]), (5_000_000, first))
+        self.clock.add(60)
+        self.miner_reports(best=1_000)            # de miner is opnieuw begonnen
+        a.observe()
+        self.assertEqual((a.status()["best_share"], a.status()["best_share_ts"]), (5_000_000, first))
+        self.assertEqual(a.status()["miner"]["miner"]["best_diff"], 1_000)
+        b = self.app()
+        self.assertEqual((b.best_share, b.best_share_ts), (5_000_000, first))
+        self.miner_reports(best=6_000_000)
+        b.observe()
+        self.assertEqual(b.status()["best_share"], 6_000_000)
+
+    def test_rommel_in_het_bestand_telt_niet(self):
+        for bad in ("veel", -1, 0, True, None, 10 ** 15):
+            with self.subTest(bad=bad):
+                with open(os.path.join(self.dirs["state"], "state.json"), "w") as f:
+                    json.dump({"armed": False, "best_share": bad, "best_share_ts": 5}, f)
+                a = self.app()
+                self.assertIsNone(a.best_share)
+                self.assertIsNone(a.best_share_ts)
+
+    def test_zonder_gegevens_van_de_miner(self):
+        a = self.started()
+        self.miner_reports()
+        a.observe()
+        self.assertIsNone(a.best_share)
 
 
 class Winstbewaker(Basis):
@@ -492,7 +527,7 @@ class Web(Basis):
         self.assertIn('<html lang="nl">', html)
         for word in ("Zecnero Miner", "schatting", "Winstbewaker", "Uitbetaaladres", "Eén ontwikkelaar",
                      "Dunne markt", "Nieuwe munt", "audit", "seed", "Krakpot", "15 tot 25 watt",
-                     "Hashrate 10 s", "Hashrate 60 s", "Hashrate 15 min", "Pool-saldo", "CPU-temperatuur",
+                     "Hashrate 10 s", "Hashrate 60 s", "Hashrate 15 min", "Pool-saldo", "CPU-temperatuur", "Beste share ooit",
                      "ntfy", "Stroomprijs", "Threads"):
             self.assertIn(word, html, word)
         self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy"))

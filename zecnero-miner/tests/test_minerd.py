@@ -112,10 +112,10 @@ class NietZomaarStarten(Basis):
 
 
 class Wachttijd(Basis):
-    def test_eerste_kwartier_na_opstarten_gebeurt_er_niets(self):
+    def test_eerste_minuten_na_opstarten_gebeurt_er_niets(self):
         self.order()
         d = self.daemon()
-        for up in (0.0, 60.0, 600.0, 899.0):
+        for up in (0.0, 60.0, 120.0, 179.0):
             self.uptime[0] = up
             self.clock.add(10)
             with self.subTest(uptime=up):
@@ -127,15 +127,15 @@ class Wachttijd(Basis):
         self.assertIn("opgestart", st["reason"])
         self.assertEqual(helpers.recorded_argv(self.record), [])
 
-        self.uptime[0] = 900.0
+        self.uptime[0] = 180.0
         self.clock.add(10)
         d.tick()
         self.assertIsNotNone(d.proc)
         self.assertEqual(len(helpers.wait_recorded(self.record, 1)), 1)
 
-    def test_wachttijd_is_een_kwartier(self):
-        self.assertEqual(minerd.BOOT_GRACE_S, 900)
-        self.assertEqual(self.daemon().boot_grace_s, 900)
+    def test_wachttijd_is_drie_minuten(self):
+        self.assertEqual(minerd.BOOT_GRACE_S, 180)
+        self.assertEqual(self.daemon().boot_grace_s, 180)
 
     def test_herstart_van_de_umbrel_stopt_de_miner_weer_even(self):
         self.order()
@@ -156,7 +156,7 @@ class Wachttijd(Basis):
         d.uptime_fn = lambda: None
         self.clock.add(100)
         self.assertEqual(d.tick(), "WACHT_OPSTART")
-        self.clock.add(900)
+        self.clock.add(80)
         d.tick()
         self.assertIsNotNone(d.proc)
 

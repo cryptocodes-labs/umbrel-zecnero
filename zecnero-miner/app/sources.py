@@ -182,7 +182,7 @@ def parse_xmrig_summary(obj):
     """/2/summary van de miner (XMRig-formaat). De miner is niet te vertrouwen:
     alles wordt op soort en grootte gecontroleerd en teksten worden ingekort."""
     d = _dict(obj, "miner")
-    out = {"hashrate": [None, None, None], "shares_good": None, "shares_total": None,
+    out = {"hashrate": [None, None, None], "shares_good": None, "shares_total": None, "best_diff": None,
            "pool": None, "uptime_s": None, "conn_uptime_s": None, "failures": None,
            "diff": None, "version": None, "algo": None, "hugepages": None, "paused": None,
            "tls_fingerprint": None}
@@ -201,6 +201,10 @@ def parse_xmrig_summary(obj):
             n = _num(res.get(key))
             if n is not None and 0 <= n < 1e15:
                 out[key] = int(n)
+        if isinstance(res.get("best"), list):          # de zwaarste goedgekeurde shares sinds de start
+            best = [_num(v) for v in res["best"][:10]]
+            best = [int(n) for n in best if n is not None and 1 <= n < 1e15]
+            out["best_diff"] = max(best) if best else None
     conn = d.get("connection")
     if isinstance(conn, dict):
         if isinstance(conn.get("pool"), str):
@@ -239,7 +243,7 @@ def sanitize_summary(obj):
     een map waar de miner bij kan, dus het dashboard vertrouwt het niet blind."""
     if not isinstance(obj, dict):
         return None
-    out = {"hashrate": [None, None, None], "shares_good": None, "shares_total": None,
+    out = {"hashrate": [None, None, None], "shares_good": None, "shares_total": None, "best_diff": None,
            "pool": None, "uptime_s": None, "conn_uptime_s": None, "failures": None,
            "diff": None, "version": None, "algo": None, "hugepages": None, "paused": None,
            "tls_fingerprint": None}
@@ -252,7 +256,7 @@ def sanitize_summary(obj):
         while len(vals) < 3:
             vals.append(None)
         out["hashrate"] = vals
-    for key in ("shares_good", "shares_total", "uptime_s", "conn_uptime_s", "failures", "diff"):
+    for key in ("shares_good", "shares_total", "best_diff", "uptime_s", "conn_uptime_s", "failures", "diff"):
         v = obj.get(key)
         if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10 ** 15:
             out[key] = v

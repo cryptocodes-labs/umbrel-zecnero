@@ -169,6 +169,7 @@ class Miner(unittest.TestCase):
         self.assertEqual(s["hashrate"], [2012.4, 1998.7, 2003.1])
         self.assertEqual(s["shares_good"], 41)
         self.assertEqual(s["shares_total"], 42)
+        self.assertEqual(s["best_diff"], 9000000)
         self.assertEqual(s["pool"], "stratum.zecnero.org:3334")
         self.assertEqual(s["version"], "6.26.0-zmr")
         self.assertEqual(s["hugepages"], [0, 1168])
@@ -196,6 +197,15 @@ class Miner(unittest.TestCase):
         self.assertIsNone(s["version"])
         self.assertIsNone(s["uptime_s"])
         self.assertIsNone(sources.best_hashrate(s))
+
+    def test_beste_share(self):
+        for best, want in (([0] * 10, None), ([5, 9, 7], 9), ([], None), ("veel", None), (None, None),
+                           (["<b>", -4, None, 1e99, True, 12], 12), ([1] * 10 + [99], 1)):
+            with self.subTest(best=best):
+                self.assertEqual(sources.parse_xmrig_summary({"results": {"best": best}})["best_diff"], want)
+        for bad in ("9", 1.5, -1, True, 10 ** 15):
+            with self.subTest(bad=bad):
+                self.assertIsNone(sources.sanitize_summary({"best_diff": bad})["best_diff"])
 
     def test_kapot(self):
         for junk in (None, [], "x", 5):

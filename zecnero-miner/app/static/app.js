@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const form = $("settings");
 let formDirty = false;
 let formFilled = false;
+let pageVersion = null;
 
 const STATE_TEXT = {
   GESTOPT: ["Gestopt", ""],
@@ -27,6 +28,12 @@ function hs(v) {
   if (v >= 1e6) return num(v / 1e6, 2) + " MH/s";
   if (v >= 1e3) return num(v / 1e3, 2) + " kH/s";
   return num(v, 0) + " H/s";
+}
+function diff(v) {
+  if (typeof v !== "number" || !isFinite(v) || v <= 0) return "–";
+  if (v >= 1e9) return num(v / 1e9, 2) + " miljard";
+  if (v >= 1e6) return num(v / 1e6, 2) + " miljoen";
+  return num(v, 0);
 }
 function zmr(v) { return (typeof v === "number" && isFinite(v)) ? num(v, 4) + " ZMR" : "–"; }
 function eur(v) { return (typeof v === "number" && isFinite(v)) ? "€ " + num(v, 2) : "–"; }
@@ -83,6 +90,9 @@ function fillForm(s) {
 }
 
 function render(d) {
+  // Na een update is deze pagina verouderd: opnieuw laden, maar niet midden in het typen.
+  if (pageVersion === null) pageVersion = d.app_version;
+  else if (d.app_version !== pageVersion && !formDirty) { location.reload(); return; }
   const st = STATE_TEXT[d.state] || STATE_TEXT.ONBEKEND;
   set("state", st[0], "state " + st[1]);
   set("reason", d.reason || "");
@@ -111,6 +121,8 @@ function render(d) {
     set("sh-ok", num(sum.shares_good, 0));
     set("sh-bad", typeof sum.shares_total === "number" ? num(Math.max(0, sum.shares_total - sum.shares_good), 0) : "–");
   } else { set("sh-ok", "–"); set("sh-bad", "–"); }
+  set("best-now", diff(sum && sum.best_diff));
+  set("best-ever", diff(d.best_share) + (d.best_share && d.best_share_ts ? " (" + when(d.best_share_ts) + ")" : ""));
   set("threads", m && m.threads ? String(m.threads) : String(d.settings.threads) + " (ingesteld)");
   set("pool", (m && m.pool) || d.settings.pool);
   set("minerver", (d.miner && (d.miner.miner_version || d.miner.miner_version_error)) || "–");

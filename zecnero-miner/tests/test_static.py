@@ -146,7 +146,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(COMPOSE.count(f"cryptocode-zecnero-miner:{version}"), 2)
 
     def test_eerlijke_tekst(self):
-        for word in ("GESTOPT", "schatting", "anonieme", "audit", "dunne markt", "seed", "15 minuten"):
+        for word in ("GESTOPT", "schatting", "anonieme", "audit", "dunne markt", "seed", "3 minuten"):
             self.assertIn(word, MANIFEST, word)
         self.assertTrue(os.path.isfile(os.path.join(helpers.APP_DIR, "icon.svg")))
 
@@ -185,7 +185,7 @@ class Docker(unittest.TestCase):
         self.assertIn("--donate-level=0", argv)
         self.assertIn("--http-host=127.0.0.1", argv)             # API alleen intern
         self.assertIn("--cpu-priority=0", argv)
-        self.assertEqual(minerd.BOOT_GRACE_S, 15 * 60)
+        self.assertEqual(minerd.BOOT_GRACE_S, 3 * 60)
         self.assertEqual(minerd.ALGO, "rx/zecnero2")
 
 

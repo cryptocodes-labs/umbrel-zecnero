@@ -29,7 +29,7 @@ niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
 - **Na installatie staat de miner op GESTOPT.** Hij begint pas als je een
   geldig uitbetaaladres (unified, begint met `nu1`) hebt ingevuld én op Start
   klikt. Je keuze (gestart of gestopt) blijft bewaard na een herstart.
-- **Eerste 15 minuten na het opstarten van de Umbrel doet hij niets**, zodat
+- **Eerste 3 minuten na het opstarten van de Umbrel doet hij niets**, zodat
   je andere apps eerst op gang komen.
 - **Standaard 4 threads**, instelbaar van 1 tot 12.
 - **Laagste prioriteit**: XMRig `cpu-priority 0`, `nice 19`, `SCHED_IDLE` en
@@ -165,7 +165,7 @@ miner" (regel met `huge pages`). Zie je daar 0%, zet het dan weer terug.
    klik op Bewaren. Controleer het adres teken voor teken: een uitbetaling naar
    een verkeerd adres is niet terug te halen.
 6. **Start.** Klik op Start. Na een herstart van de Umbrel wacht de miner
-   eerst 15 minuten.
+   eerst 3 minuten.
 
 ## Bijwerken
 
@@ -207,7 +207,7 @@ overblijft.
 Getest in de bouwstraat (GitHub Actions), bij elke wijziging:
 
 - de winstberekening met vaste getallen, de adrescontrole, pauzeren en
-  hervatten, de 15 minuten wachttijd, het bewaren van instellingen en
+  hervatten, de 3 minuten wachttijd, het bewaren van instellingen en
   toestand, en het lezen van de bronnen met echte en kapotte antwoorden;
 - de containers: het dashboard antwoordt, de miner start niet zonder adres en
   niet zonder Start, alles draait als gewone gebruiker met een alleen-lezen

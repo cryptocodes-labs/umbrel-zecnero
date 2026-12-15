@@ -34,7 +34,7 @@ import settings as cfg
 import sources
 from util import is_num, read_json, write_json
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 PORT = 3838
 STATE_DIR = "/state"
 CONTROL_DIR = "/control"
@@ -170,6 +170,10 @@ class App:
         self.guard = guard.sanitize(st.get("guard"))
         self.last_hs = st["last_hs"] if is_num(st.get("last_hs")) and st["last_hs"] > 0 else None
         self.last_hs_ts = st["last_hs_ts"] if is_num(st.get("last_hs_ts")) else None
+        # De zwaarste share ooit: de miner zelf begint na elke start weer bij nul.
+        best = st.get("best_share")
+        self.best_share = int(best) if is_num(best) and 1 <= best < 10 ** 15 else None
+        self.best_share_ts = st["best_share_ts"] if self.best_share and is_num(st.get("best_share_ts")) else None
         self.heat = heat.new_state()
         self.check = None
         self.pool_account = None
@@ -207,7 +211,8 @@ class App:
     def save_state(self):
         try:
             write_json(self.state_path, {"armed": self.armed, "guard": self.guard,
-                                         "last_hs": self.last_hs, "last_hs_ts": self.last_hs_ts})
+                                         "last_hs": self.last_hs, "last_hs_ts": self.last_hs_ts,
+                                         "best_share": self.best_share, "best_share_ts": self.best_share_ts})
         except OSError as e:
             self.write_error = f"Kan de toestand niet bewaren ({type(e).__name__})."
 
@@ -222,7 +227,7 @@ class App:
             self.push_desired()
             if self.heat["paused"]:            # Start zet de warmtebeveiliging niet opzij
                 return True, heat.reason(self.heat)
-            return True, "Gestart. Na het opstarten van de Umbrel wacht de miner eerst 15 minuten."
+            return True, "Gestart. Na het opstarten van de Umbrel wacht de miner eerst 3 minuten."
 
     def stop(self):
         with self.lock:
@@ -258,11 +263,16 @@ class App:
 
     def observe(self):
         """Onthoud de laatst gemeten hashrate, zodat de schatting ook werkt
-        terwijl de miner gepauzeerd is."""
+        terwijl de miner gepauzeerd is. En onthoud de beste share."""
         now = self.clock()
         st, stale = self.miner_status(now)
         if st is None or stale or st["state"] != "DRAAIT":
             return
+        best = (st["miner"] or {}).get("best_diff")
+        if best and best > (self.best_share or 0):
+            with self.lock:
+                self.best_share, self.best_share_ts = best, now
+                self.save_state()
         hs = sources.best_hashrate(st["miner"])
         if hs is None:
             return
@@ -490,6 +500,7 @@ class App:
                 "check": self.check,
                 "pool_account": self.pool_account,
                 "last_hs": self.last_hs, "last_hs_ts": self.last_hs_ts,
+                "best_share": self.best_share, "best_share_ts": self.best_share_ts,
                 "cpu_temp_c": temp,
                 "heat": {"paused": self.heat["paused"], "limit_c": heat.LIMIT_C, "resume_c": heat.RESUME_C},
                 "notes": notes,
