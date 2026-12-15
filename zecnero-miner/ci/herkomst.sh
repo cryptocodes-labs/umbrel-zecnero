@@ -5,7 +5,8 @@
 #   1. de release-sleutel moet precies de vastgelegde vingerafdruk hebben;
 #   2. de handtekening onder SHA256SUMS moet met die sleutel kloppen;
 #   3. BUILD-INFO.txt moet de hash hebben die in SHA256SUMS staat;
-#   4. BUILD-INFO.txt moet de commit noemen die onze Dockerfile bouwt.
+#   4. BUILD-INFO.txt moet elke commit noemen die de Dockerfile bouwt
+#      (XMRIG_REF, ZECNEROD_REF, BRIDGE_REF: wat erin staat).
 #
 # Dit bewijst alleen waar de broncode vandaan komt. Het zegt niets over of die
 # code te vertrouwen is. Er wordt hier niets gebouwd of gestart.
@@ -16,8 +17,18 @@ RELEASE_URL="https://downloads.zecnero.org/mainnet-v1.0.0"
 KEY_URL="https://zecnero.org/zecnero.asc"
 DOCKERFILE="${1:?gebruik: herkomst.sh pad/naar/Dockerfile}"
 
-REF="$(sed -n 's/^ARG XMRIG_REF=\([0-9a-f]\{40\}\)$/\1/p' "$DOCKERFILE")"
-[ -n "$REF" ] || { echo "FOUT: geen vaste commit (XMRIG_REF) in $DOCKERFILE"; exit 1; }
+# Welke vaste commits bouwt deze Dockerfile, en hoe heten ze in BUILD-INFO.txt?
+declare -A LABEL=([XMRIG_REF]="xmrig-zecnero" [ZECNEROD_REF]="zecnerod" [BRIDGE_REF]="zecnero-bridge")
+declare -A REFS=()
+for key in "${!LABEL[@]}"; do
+  ref="$(sed -n "s/^ARG ${key}=\([0-9a-f]\{40\}\)\$/\1/p" "$DOCKERFILE")"
+  [ -n "$ref" ] && REFS[$key]="$ref"
+done
+[ "${#REFS[@]}" -gt 0 ] || { echo "FOUT: geen vaste commit (XMRIG_REF, ZECNEROD_REF of BRIDGE_REF) in $DOCKERFILE"; exit 1; }
+# Een ARG ..._REF zonder volledige commit telt als fout: dan bouwen we iets anders dan we controleren.
+if grep -E '^ARG [A-Z]+_REF=' "$DOCKERFILE" | grep -vqE '^ARG (XMRIG|ZECNEROD|BRIDGE)_REF=[0-9a-f]{40}$'; then
+  echo "FOUT: een ARG ..._REF in $DOCKERFILE is geen volledige, bekende commit"; exit 1
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -42,6 +53,9 @@ echo "ok  handtekening van $FINGERPRINT onder SHA256SUMS"
 grep -E '^[0-9a-f]{64}  BUILD-INFO\.txt$' SHA256SUMS > build-info.sum || {
   echo "FOUT: BUILD-INFO.txt staat niet in SHA256SUMS"; exit 1; }
 sha256sum -c build-info.sum
-grep -Eq "^xmrig-zecnero commit:[[:space:]]+$REF\$" BUILD-INFO.txt || {
-  echo "FOUT: BUILD-INFO.txt noemt niet de commit $REF"; exit 1; }
-echo "ok  de ondertekende release noemt dezelfde commit als de Dockerfile: $REF"
+for key in "${!REFS[@]}"; do
+  ref="${REFS[$key]}"; name="${LABEL[$key]}"
+  grep -Eq "^${name} commit:[[:space:]]+${ref}\$" BUILD-INFO.txt || {
+    echo "FOUT: BUILD-INFO.txt noemt voor ${name} niet de commit $ref"; exit 1; }
+  echo "ok  de ondertekende release noemt dezelfde commit voor ${name} als de Dockerfile: $ref"
+done

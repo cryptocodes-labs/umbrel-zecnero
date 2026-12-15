@@ -1,0 +1,100 @@
+name: zecnero-node
+
+# Bouwt zecnerod en zecnero-bridge uit de broncode (zecnero-node/Dockerfile)
+# voor de solo-stand van Zecnero Miner.
+#
+# Volgorde:
+#   1. herkomst   de ondertekende release noemt dezelfde commits als wij bouwen
+#   2. bouw       image bouwen; vraagt alleen --version op
+#   3. alleen vanaf master, en alleen als deze versie nog niet bestaat: hetzelfde
+#      image naar ghcr.io. Er wordt niet opnieuw gebouwd.
+#
+# ER WORDT HIER NIET GEMIND EN GEEN NODE GESTART. GitHub verbiedt minen in
+# Actions. Het enige dat draait is --version van beide programma's.
+
+on:
+  push:
+    paths:
+      - "zecnero-node/**"
+      - "zecnero-miner/ci/herkomst.sh"
+      - ".github/workflows/zecnero-node.yml"
+  pull_request:
+    paths:
+      - "zecnero-node/**"
+      - "zecnero-miner/ci/herkomst.sh"
+      - ".github/workflows/zecnero-node.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zecnero-node-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  herkomst:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Handtekening en commits van de officiële release
+        run: bash zecnero-miner/ci/herkomst.sh zecnero-node/Dockerfile
+
+  bouw:
+    needs: [herkomst]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # De bouwmap van zecnerod is vele gigabytes; de standaardrunner heeft daar
+      # net te weinig ruimte voor. Weg met wat we niet gebruiken.
+      - name: Schijfruimte vrijmaken
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Versie van het image
+        id: v
+        run: |
+          version="$(tr -d '[:space:]' < zecnero-node/VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || { echo "Ongeldige versie: $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Image bouwen uit de broncode (vraagt alleen --version op)
+        run: docker build --platform linux/amd64 -t zecnero-node-bin:test zecnero-node
+      - name: Wat erin zit
+        run: |
+          id="$(docker create zecnero-node-bin:test /zecnerod)"
+          mkdir -p uit
+          docker cp "$id:/BRONNEN.txt" uit/
+          docker cp "$id:/zecnerod.version" uit/
+          docker cp "$id:/zecnero-bridge.version" uit/
+          docker rm "$id" >/dev/null
+          cat uit/BRONNEN.txt uit/zecnerod.version uit/zecnero-bridge.version
+      # Inloggen pas na het bouwen: zo kan de broncode tijdens het bouwen nooit
+      # bij de sleutel van het register.
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Een uitgebrachte versie wordt nooit overschreven.
+      - name: Naar ghcr.io (alleen vanaf master, alleen een nieuwe versie)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          ref="ghcr.io/${{ github.repository_owner }}/zecnero-node-bin:${{ steps.v.outputs.version }}"
+          if docker manifest inspect "$ref" >/dev/null 2>&1; then
+            echo "Versie ${{ steps.v.outputs.version }} bestaat al; niet opnieuw uitbrengen."
+            exit 0
+          fi
+          docker tag zecnero-node-bin:test "$ref"
+          docker push "$ref"
+          echo "Zet dit in zecnero-miner/Dockerfile (ARG NODE_BIN):"
+          docker inspect --format '{{index .RepoDigests 0}}' "$ref"
