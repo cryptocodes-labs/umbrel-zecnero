@@ -96,5 +96,23 @@ class Volume(unittest.TestCase):
         self.assertIsNone(profit.volume_warning(-1, 75, 2.0))
 
 
+class SoloKans(unittest.TestCase):
+    def test_met_de_moeilijkheid(self):
+        # 4 miljard pogingen per blok, 3.700 per seconde: gemiddeld eens per 12,7 dagen.
+        o = profit.solo_odds(3700.0, 49e6, 75.9, 4_055_835_399.0)
+        self.assertAlmostEqual(o["days_per_block"], 4_055_835_399.0 / 3700 / 86400)
+        self.assertAlmostEqual(o["chance_day"], 1 - math.exp(-1 / o["days_per_block"]))
+        self.assertGreater(o["chance_30d"], 0.9)
+
+    def test_zonder_moeilijkheid_zoals_vroeger(self):
+        self.assertEqual(profit.solo_odds(1000.0, 1e6, 75.0), profit.solo_odds(1000.0, 1e6, 75.0, None))
+        self.assertAlmostEqual(profit.solo_odds(1000.0, 1e6, 75.0)["blocks_per_day"], 1000 / 1e6 * 86400 / 75)
+
+    def test_onbruikbaar(self):
+        for args in ((0, 1e6, 75.0), (1000.0, 0, 75.0), (1000.0, 1e6, 0), (-5, 1e6, 75.0, 1e9), (None, None, None, 1e9)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                profit.solo_odds(*args)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,8 @@
   map alleen lezen.
 - Leest de samenvatting van de miner uit /status (alleen-lezen).
 - Rekent elk uur uit of minen nog uit kan en pauzeert als dat te lang niet zo is.
+- Haalt elke 10 minuten de moeilijkheid op en houdt een korte geschiedenis bij
+  voor de grafiekjes (eigen hashrate 24 uur, moeilijkheid 7 dagen).
 - Meet elke 5 seconden de processortemperatuur en pauzeert als die te hoog is.
 
 Deze container bevat geen sleutels en vraagt er nooit om. Er zit geen verkoop-
@@ -29,12 +31,13 @@ import address as addr
 import control
 import guard
 import heat
+import history
 import profit
 import settings as cfg
 import sources
 from util import is_num, read_json, write_json
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 PORT = 3838
 STATE_DIR = "/state"
 CONTROL_DIR = "/control"
@@ -44,6 +47,10 @@ NODE_STATUS_STALE_S = 90
 CHECK_EVERY_S = 3600
 FIRST_CHECK_AFTER_S = 30
 REFRESH_MIN_GAP_S = 60
+NETWORK_EVERY_S = 600
+DIFF_HISTORY_EVERY_S = 3600
+NETWORK_RETRY_S = 180
+FIRST_NETWORK_AFTER_S = 5
 OBSERVE_EVERY_S = 5
 HEAT_EVERY_S = 5
 STATUS_STALE_S = 30
@@ -68,6 +75,9 @@ class Net:
 
     def network(self, now):
         return sources.fetch_network(now)
+
+    def difficulty_history(self, height, scale):
+        return sources.fetch_difficulty_history(height, scale)
 
     def pool_stats(self):
         return sources.fetch_pool_stats()
@@ -97,6 +107,25 @@ def cpu_temp(base="/sys/class/hwmon"):
         except (OSError, ValueError):
             continue
     return None
+
+
+def cpu_layout(base="/sys/devices/system/cpu", n=None):
+    """(logische processors, fysieke kernen) van de machine, voor het plaatje
+    van de threads. Lukt het lezen niet, dan tellen we elke processor als kern."""
+    n = max(1, min(int(n or os.cpu_count() or 1), 1024))
+    cores = set()
+    for c in range(n):
+        try:
+            with open(f"{base}/cpu{c}/topology/physical_package_id") as f:
+                pkg = f.read(32).strip()
+            with open(f"{base}/cpu{c}/topology/core_id") as f:
+                core = f.read(32).strip()
+        except (OSError, ValueError):
+            return n, n
+        if not pkg or not core:
+            return n, n
+        cores.add((pkg, core))
+    return n, max(1, min(len(cores), n))
 
 
 def default_gateways(route_path="/proc/net/route"):
@@ -218,6 +247,7 @@ class App:
         self.desired_path = os.path.join(control_dir, control.DESIRED_FILE)
         self.status_path = os.path.join(status_dir, "status.json")
         self.node_status_path = os.path.join(node_dir, "noded-status.json")
+        self.history_path = os.path.join(state_dir, "history.json")
         self.clock = clock
         self.net = net or Net()
         self.notify = notify
@@ -245,6 +275,13 @@ class App:
         self.next_check = self.clock() + FIRST_CHECK_AFTER_S
         self.last_hs_saved = 0.0
         self.write_error = ""
+        self.history = history.History.load(read_json(self.history_path, max_bytes=512_000), self.clock())
+        self.network_live = None
+        self.network_error = ""
+        self.diff_history = []
+        self.next_diff_history = 0.0
+        self.next_network = self.clock() + FIRST_NETWORK_AFTER_S
+        self.cpus, self.cores = cpu_layout()
         with self.lock:
             if self.armed and not self.settings["address"]:
                 self.armed = False
@@ -346,6 +383,7 @@ class App:
         terwijl de miner gepauzeerd is. En onthoud de beste share."""
         now = self.clock()
         st, stale = self.miner_status(now)
+        self.sample_hashrate(now, st, stale)
         if st is None or stale or st["state"] != "DRAAIT":
             return
         best = (st["miner"] or {}).get("best_diff")
@@ -361,6 +399,71 @@ class App:
             if now - self.last_hs_saved >= 600:
                 self.last_hs_saved = now
                 self.save_state()
+
+    # ------------------------------------------------------ geschiedenis
+    def sample_hashrate(self, now, st, stale):
+        """Eén punt voor de grafiek van de eigen hashrate. Mint de miner niet,
+        dan is het 0; weten we het niet (geen status), dan een gat."""
+        if st is None or stale:
+            value = None
+        elif st["state"] == "DRAAIT":
+            value = sources.best_hashrate(st["miner"])
+        else:
+            value = 0.0
+        with self.lock:
+            if self.history.add_hs(now, value):
+                self.save_history()
+
+    def save_history(self):
+        try:
+            write_json(self.history_path, self.history.to_json())
+        except OSError:
+            pass                                # alleen de grafiek mist dan iets
+
+    def history_json(self):
+        with self.lock:
+            return {"now": self.clock(), "hs": list(self.history.hs), "net": list(self.diff_history)}
+
+    def _remember_network(self, now, network):
+        """Onder self.lock."""
+        self.network_live = {**network, "ts": now}
+        self.network_error = ""
+
+    def diff_history_tick(self, now):
+        """Elk uur de moeilijkheid van de laatste 7 dagen bij de explorer ophalen."""
+        with self.lock:
+            nw = self.network_live
+        if not nw or not nw.get("difficulty") or not nw.get("hashes_per_block") or nw.get("height") is None:
+            return False
+        scale = nw["hashes_per_block"] / nw["difficulty"]
+        try:
+            rows = self.net.difficulty_history(nw["height"], scale)
+        except sources.SourceError:
+            with self.lock:
+                self.next_diff_history = now + NETWORK_RETRY_S * 5
+            return False
+        with self.lock:
+            self.diff_history = rows
+            self.next_diff_history = now + DIFF_HISTORY_EVERY_S
+        return True
+
+    def network_tick(self):
+        """Haal de moeilijkheid en de netwerk-hashrate op (alleen de explorer)."""
+        now = self.clock()
+        try:
+            network = self.net.network(now)
+        except sources.SourceError as e:
+            with self.lock:
+                self.network_error = f"Explorer niet bruikbaar: {e}."
+                self.next_network = now + NETWORK_RETRY_S
+            return False
+        with self.lock:
+            self._remember_network(now, network)
+            self.next_network = now + NETWORK_EVERY_S
+            due = now >= self.next_diff_history
+        if due:
+            self.diff_history_tick(now)
+        return True
 
     # -------------------------------------------------- warmtebeveiliging
     def heat_tick(self):
@@ -407,6 +510,9 @@ class App:
                 network = self.net.network(now)
             except sources.SourceError as e:
                 notes.append(f"Explorer niet bruikbaar: {e}.")
+            if network is not None:
+                with self.lock:
+                    self._remember_network(now, network)
 
             pool_stats = None
             if official:
@@ -470,7 +576,8 @@ class App:
                 solo = None
                 if own and network and cfg.is_solo(s):
                     try:
-                        solo = profit.solo_odds(own, network["net_hs"], network["block_time_s"])
+                        solo = profit.solo_odds(own, network["net_hs"], network["block_time_s"],
+                                                network.get("hashes_per_block"))
                     except ValueError:
                         solo = None
 
@@ -530,6 +637,8 @@ class App:
         while not stop_event.is_set():
             try:
                 self.observe()
+                if self.clock() >= self.next_network:
+                    self.network_tick()
                 if self.clock() >= self.next_check:
                     self.next_check = self.clock() + CHECK_EVERY_S
                     self._safe_check()
@@ -562,6 +671,14 @@ class App:
                 notes.append(f"Deze versie van de eigen node stopt over ongeveer {node['eos_days_left']:.0f} dagen "
                              f"(einde ondersteuning, blok {node['eos_height']}). Daarvoor is een update van de app nodig; "
                              f"anders mint de miner vanaf dan via de pool.")
+            own = self.last_hs
+            nw = self.network_live
+            solo_live = None
+            if solo and own and nw:
+                try:
+                    solo_live = profit.solo_odds(own, nw["net_hs"], nw["block_time_s"], nw.get("hashes_per_block"))
+                except ValueError:
+                    solo_live = None
             if not s["pool_tls"]:
                 notes.append("TLS staat uit: de verbinding met de pool is voor anderen leesbaar.")
             elif not s["pool_fingerprint"]:
@@ -602,10 +719,14 @@ class App:
                 "guard": {**self.guard, "hours_negative": guard.hours_negative(self.guard, now),
                           "next_check": self.next_check},
                 "check": self.check,
+                "network": nw,
+                "network_error": self.network_error,
+                "solo_live": solo_live,
                 "pool_account": self.pool_account,
                 "last_hs": self.last_hs, "last_hs_ts": self.last_hs_ts,
                 "best_share": self.best_share, "best_share_ts": self.best_share_ts,
                 "cpu_temp_c": temp,
+                "cpus": self.cpus, "cores": self.cores,
                 "heat": {"paused": self.heat["paused"], "limit_c": heat.LIMIT_C, "resume_c": heat.RESUME_C},
                 "notes": notes,
             }
@@ -645,6 +766,8 @@ def make_handler(app, gateways_fn=default_gateways, testmode=False):
                 return self._send(200, {"ok": True})
             if path == "/api/status":
                 return self._send(200, app.status())
+            if path == "/api/history":
+                return self._send(200, app.history_json())
             if path in STATIC:
                 rel, ctype = STATIC[path]
                 try:

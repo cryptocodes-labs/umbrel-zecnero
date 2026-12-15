@@ -67,6 +67,62 @@ class Explorer(unittest.TestCase):
         self.assertAlmostEqual(sources.parse_explorer_stats(d)["net_hs"], 47361983.5)
 
 
+class Moeilijkheid(unittest.TestCase):
+    def setUp(self):
+        self.raw = helpers.fixture("explorer_stats.json")
+
+    def test_uit_het_echte_antwoord(self):
+        n = sources.parse_explorer_stats(self.raw, now=self.raw["tip_time"] + 60)
+        self.assertAlmostEqual(n["difficulty"], 417584.3177365645)
+        self.assertAlmostEqual(n["hashes_per_block"], 3420857255.6653466)
+
+    def test_ontbrekend_of_kapot_is_geen_fout(self):
+        # De winstbewaker hangt van deze bron af: een vreemde moeilijkheid mag hem niet stilleggen.
+        for bad in (None, "x", [], {}, {"value": "abc"}, {"value": -1, "expected_hashes_per_block": 0},
+                    {"value": float("inf"), "expected_hashes_per_block": True}, {"value": 1e40}):
+            with self.subTest(bad=bad):
+                raw = copy.deepcopy(self.raw)
+                raw["difficulty"] = bad
+                n = sources.parse_explorer_stats(raw)
+                self.assertIsNone(n["hashes_per_block"])
+                self.assertAlmostEqual(n["net_hs"], 47361983.58733531)
+        raw = copy.deepcopy(self.raw)
+        del raw["difficulty"]
+        self.assertIsNone(sources.parse_explorer_stats(raw)["difficulty"])
+
+    def test_geschiedenis(self):
+        raw = helpers.fixture("explorer_difficulty_history.json")
+        scale = 3420857255.6653466 / 417584.3177365645
+        rows = sources.parse_difficulty_history(raw, scale)
+        self.assertEqual(len(rows), len(raw["points"]))
+        self.assertEqual(rows[0][2], None)                      # het eerste punt heeft geen hashrate
+        last = raw["points"][-1]
+        self.assertEqual(rows[-1][0], last["time"])
+        self.assertAlmostEqual(rows[-1][1], last["difficulty"] * scale)
+        self.assertAlmostEqual(rows[-1][2], last["hashes_per_second"])
+        self.assertEqual([r[0] for r in rows], sorted(r[0] for r in rows))
+
+    def test_kapotte_geschiedenis(self):
+        for junk in JUNK + [{"points": []}, {"points": [{"time": 5}]}, {"points": "x"},
+                            {"points": [{"time": 1, "difficulty": -3}]}]:
+            with self.subTest(junk=junk), self.assertRaises(SourceError):
+                sources.parse_difficulty_history(junk, 8192.0)
+        raw = helpers.fixture("explorer_difficulty_history.json")
+        for scale in (None, 0, -1, float("nan"), "8192"):
+            with self.subTest(scale=scale), self.assertRaises(SourceError):
+                sources.parse_difficulty_history(raw, scale)
+        # Rommel tussen goede punten wordt overgeslagen, niet doorgegeven.
+        raw = {"points": [{"time": 10, "difficulty": 2.0}, "x", {"time": 5, "difficulty": 3.0},
+                          {"time": 20, "difficulty": 4.0, "hashes_per_second": "veel"}]}
+        self.assertEqual(sources.parse_difficulty_history(raw, 10.0), [[10, 20.0, None], [20, 40.0, None]])
+
+    def test_adres_van_de_geschiedenis(self):
+        url = sources.difficulty_history_url(9000)
+        self.assertTrue(url.startswith("https://explorer.zecnero.org/api/v1/difficulty/history?"))
+        self.assertIn("from=936&to=9000&step=48&window=48", url)
+        self.assertIn("from=0&", sources.difficulty_history_url(100))
+
+
 class Pool(unittest.TestCase):
     def test_echte_statistieken(self):
         p = sources.parse_pool_stats(helpers.fixture("pool_stats.json"))

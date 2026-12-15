@@ -39,6 +39,12 @@ niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
 - **Geen dev fee.** In de broncode staat de donatie op 0 (standaard en
   minimum); de bouw stopt als dat ooit anders is. De miner start bovendien met
   `--donate-level=0`.
+- **Dashboard**: je hashrate met een grafiek van de laatste 24 uur (één punt
+  per 5 minuten, bewaard in de eigen map van de app), per kern welke threads
+  minen, de temperatuur, en de **moeilijkheid van het netwerk**: hoeveel
+  pogingen (hashes) één blok nu gemiddeld kost, met een grafiek van de
+  afgelopen week. Je beste share staat ernaast: komt een share boven de
+  moeilijkheid uit, dan is het een blok.
 
 ### Threads en de processorgrens
 
@@ -89,8 +95,10 @@ Elk uur:
     dollar per dag − stroomkosten = netto
 
 - 6,0625 ZMR is de blokbeloning van 6,25 min 3% voor de oprichter.
-- Netwerk-hashrate en werkelijke bloktijd: `explorer.zecnero.org` (valt die
-  weg: het netwerkcijfer van de pool, met 75 seconden als bloktijd).
+- Netwerk-hashrate, werkelijke bloktijd en moeilijkheid: `explorer.zecnero.org`
+  (valt die weg: het netwerkcijfer van de pool, met 75 seconden als bloktijd).
+  Het dashboard haalt deze cijfers elke 10 minuten op, en de geschiedenis van
+  de moeilijkheid hooguit één keer per uur.
 - Prijs: de **laatste prijs** van ZMR/USDT op NoirTrade. Het bod staat ernaast.
   Valt NoirTrade weg, dan geldt de handmatige prijs die je zelf invult.
 - Stroomkosten: extra watt × 24 uur × prijs per kWh, omgerekend met de koers

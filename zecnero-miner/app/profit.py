@@ -84,13 +84,20 @@ def estimate(own_hs, net_hs, block_time_s, pool_fee_pct, price_usd, watts, kwh_e
     return out
 
 
-def solo_odds(own_hs, net_hs, block_time_s) -> dict:
+def solo_odds(own_hs, net_hs, block_time_s, hashes_per_block=None) -> dict:
     """Solo: hoe vaak vind je gemiddeld zelf een blok? Een blok vinden is toeval
     (een Poisson-proces): ook bij 'gemiddeld eens per 10 dagen' kan het 30 dagen
-    duren, of twee keer in één week gebeuren."""
-    if not (_pos(own_hs) and _pos(net_hs) and _pos(block_time_s)):
+    duren, of twee keer in één week gebeuren.
+
+    Met hashes_per_block (de huidige moeilijkheid) is dat het eerlijkste getal:
+    zoveel pogingen kost één blok nu. Zonder valt het terug op jouw aandeel in
+    de netwerk-hashrate keer het aantal blokken per dag."""
+    if _pos(own_hs) and _pos(hashes_per_block):
+        per_day = own_hs * 86400.0 / hashes_per_block
+    elif _pos(own_hs) and _pos(net_hs) and _pos(block_time_s):
+        per_day = own_hs / net_hs * blocks_per_day(block_time_s)
+    else:
         raise ValueError("hashrate en bloktijd moeten groter dan nul zijn")
-    per_day = own_hs / net_hs * blocks_per_day(block_time_s)
     return {
         "blocks_per_day": per_day,
         "days_per_block": 1.0 / per_day,

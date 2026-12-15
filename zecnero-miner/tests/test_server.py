@@ -26,6 +26,7 @@ class FakeNet:
         self.price_usd = 2.0
         self.volume = 50_000.0
         self.fee = 1.0
+        self.per_block = 75_000_000.0       # = net_hs * bloktijd: dezelfde kans als zonder moeilijkheid
         self.fail = set()
         self.status = None
         self.calls = []
@@ -40,7 +41,14 @@ class FakeNet:
     def network(self, now):
         self._maybe_fail("network")
         return {"net_hs": self.net_hs, "block_time_s": self.block_time, "height": 3321,
-                "window_blocks": 120, "source": "explorer.zecnero.org"}
+                "window_blocks": 120, "source": "explorer.zecnero.org",
+                "difficulty": self.per_block / 8192 if self.per_block else None,
+                "hashes_per_block": self.per_block}
+
+    def difficulty_history(self, height, scale):
+        self._maybe_fail("difficulty_history")
+        self.history_args = (height, scale)
+        return sources.parse_difficulty_history(helpers.fixture("explorer_difficulty_history.json"), scale)
 
     def pool_stats(self):
         self._maybe_fail("pool_stats")
@@ -605,6 +613,129 @@ class Solo(Basis):
         self.assertEqual(len(n["node_version"]), 80)
 
 
+class Moeilijkheid(Basis):
+    def test_wordt_opgehaald_en_getoond(self):
+        a = self.started()
+        self.assertTrue(a.network_tick())
+        st = a.status()
+        self.assertEqual(st["network"]["hashes_per_block"], 75_000_000.0)
+        self.assertEqual(st["network"]["ts"], self.clock())
+        self.assertEqual(st["network_error"], "")
+        # Met de moeilijkheid erbij komt ook de geschiedenis van de explorer.
+        height, scale = self.net.history_args
+        self.assertEqual(height, 3321)
+        self.assertAlmostEqual(scale, 8192.0)
+        hist = a.history_json()
+        self.assertGreater(len(hist["net"]), 10)
+        self.assertTrue(all(len(r) == 3 for r in hist["net"]))
+
+    def test_geschiedenis_hooguit_elk_uur(self):
+        a = self.started()
+        a.network_tick()
+        self.clock.add(600)
+        a.network_tick()
+        self.assertEqual(self.net.calls.count("difficulty_history"), 1)
+        self.clock.add(3600)
+        a.network_tick()
+        self.assertEqual(self.net.calls.count("difficulty_history"), 2)
+
+    def test_explorer_kapot(self):
+        a = self.started()
+        self.net.fail.add("network")
+        self.assertFalse(a.network_tick())
+        st = a.status()
+        self.assertIsNone(st["network"])
+        self.assertIn("Explorer niet bruikbaar", st["network_error"])
+        self.assertEqual(a.next_network, self.clock() + server.NETWORK_RETRY_S)
+        self.assertNotIn("difficulty_history", self.net.calls)
+
+    def test_zonder_moeilijkheid_geen_geschiedenis(self):
+        a = self.started()
+        self.net.per_block = None
+        self.assertTrue(a.network_tick())
+        self.assertNotIn("difficulty_history", self.net.calls)
+        self.assertEqual(a.history_json()["net"], [])
+
+    def test_kapotte_geschiedenis_laat_de_rest_heel(self):
+        a = self.started()
+        self.net.fail.add("difficulty_history")
+        self.assertTrue(a.network_tick())
+        self.assertEqual(a.history_json()["net"], [])
+        self.assertIsNotNone(a.status()["network"])
+
+    def test_solo_kans_meteen_met_de_huidige_moeilijkheid(self):
+        self.addr = helpers.orchard_address()
+        a = self.app()
+        self.assertTrue(a.update_settings({"address": self.addr, "mode": "solo"})[0])
+        a.start()
+        self.miner_reports(3700.0)
+        a.observe()
+        self.assertIsNone(a.status()["solo_live"])             # nog geen moeilijkheid bekend
+        a.network_tick()
+        so = a.status()["solo_live"]
+        self.assertAlmostEqual(so["days_per_block"], 75_000_000.0 / 3700.0 / 86400)
+        # In de pool-stand geen solo-kans.
+        a.update_settings({"mode": "pool"})
+        self.assertIsNone(a.status()["solo_live"])
+
+
+class Kernen(unittest.TestCase):
+    def sys(self, tmp, layout):
+        for cpu, (pkg, core) in enumerate(layout):
+            d = os.path.join(tmp, f"cpu{cpu}", "topology")
+            os.makedirs(d)
+            for name, value in (("physical_package_id", pkg), ("core_id", core)):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(f"{value}\n")
+
+    def test_zes_kernen_twaalf_threads(self):
+        # Zoals de Ryzen 5 7430U: cpu0 en cpu6 delen kern 0, enzovoort.
+        with tempfile.TemporaryDirectory() as tmp:
+            self.sys(tmp, [(0, c % 6) for c in range(12)])
+            self.assertEqual(server.cpu_layout(tmp, n=12), (12, 6))
+
+    def test_onleesbaar_telt_elke_processor_als_kern(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(server.cpu_layout(tmp, n=8), (8, 8))
+            self.sys(tmp, [(0, 0), (0, "")])
+            self.assertEqual(server.cpu_layout(tmp, n=2), (2, 2))
+
+    def test_altijd_minstens_een(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in (0, None, -3):
+                with self.subTest(n=n):
+                    cpus, cores = server.cpu_layout(tmp, n=n)
+                    self.assertGreaterEqual(cores, 1)
+                    self.assertGreaterEqual(cpus, cores)
+
+
+class GrafiekVanDeHashrate(Basis):
+    def test_kernen_in_de_status(self):
+        st = self.app().status()
+        self.assertGreaterEqual(st["cores"], 1)
+        self.assertGreaterEqual(st["cpus"], st["cores"])
+
+    def test_punten_bij_draaien_stoppen_en_onbekend(self):
+        a = self.started()
+        a.observe()                                             # nog geen status: een gat
+        self.clock.add(300)
+        self.miner_reports(3700.0)
+        a.observe()
+        self.clock.add(300)
+        self.miner_reports(3700.0, state="GESTOPT")
+        a.observe()
+        self.assertEqual([r[1] for r in a.history.hs], [None, 3700.0, 0.0])
+
+    def test_blijft_bewaard_na_een_herstart(self):
+        a = self.started()
+        self.miner_reports(3700.0)
+        a.observe()
+        self.assertEqual(len(self.app().history.hs), 1)
+        with open(os.path.join(self.dirs["state"], "history.json"), "w") as f:
+            f.write("{kapot")
+        self.assertEqual(self.app().history.hs, [])
+
+
 class Web(Basis):
     def serve(self, a, gateways=("10.21.0.1",), testmode=False):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(a, lambda: set(gateways), testmode))
@@ -627,6 +758,21 @@ class Web(Basis):
         return r, raw
 
     OK = {"X-ZMR-Dashboard": "1", "Content-Type": "application/json"}
+
+    def test_route_voor_de_grafiekjes(self):
+        a = self.started()
+        self.miner_reports(3700.0)
+        a.observe()
+        a.network_tick()
+        port = self.serve(a)
+        r, raw = self.call(port, "GET", "/api/history")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("Cache-Control"), "no-store")
+        d = json.loads(raw)
+        self.assertEqual(d["hs"], [[int(self.clock()), 3700.0]])
+        self.assertGreater(len(d["net"]), 10)
+        self.assertEqual(set(d), {"now", "hs", "net"})
+
 
     def test_dashboard_antwoordt_in_het_nederlands(self):
         port = self.serve(self.app())

@@ -107,6 +107,13 @@ def main():
         m = st.get("miner") or {}
         check("miner-container meldt zich, gestopt", m.get("state") == "GESTOPT" and m.get("running") is False, str(m)[:300])
         check("miner is de zelfgebouwde 6.26.0-zmr", "6.26.0-zmr" in (m.get("miner_version") or ""), str(m.get("miner_version")))
+        cpus, cores = st.get("cpus"), st.get("cores")
+        check("kernen gelezen in de container", isinstance(cores, int) and cores >= 1
+              and isinstance(cpus, int) and cpus >= cores, f"cpus={cpus} cores={cores}")
+        code, text = get("/api/history")
+        hist = json.loads(text)
+        check("grafiekgegevens bereikbaar", code == 200 and isinstance(hist.get("hs"), list)
+              and isinstance(hist.get("net"), list), text[:200])
 
         # --- start zonder adres wordt geweigerd
         code, text = post_inside(web, "http://127.0.0.1:3838/api/start", {})

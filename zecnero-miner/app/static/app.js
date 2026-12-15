@@ -7,6 +7,8 @@ const form = $("settings");
 let formDirty = false;
 let formFilled = false;
 let pageVersion = null;
+let last = null;          // de laatste status, voor de grafiekjes
+let hist = null;          // de laatste geschiedenis
 
 const STATE_TEXT = {
   GESTOPT: ["Gestopt", ""],
@@ -32,37 +34,51 @@ const NODE_TEXT = {
   ONBEKEND: ["Onbekend", "bad"],
 };
 
-function ago(ts, now) {
-  if (typeof ts !== "number" || ts <= 0 || typeof now !== "number") return "–";
-  const s = Math.max(0, now - ts);
-  if (s < 90) return Math.round(s) + " s geleden";
-  if (s < 5400) return Math.round(s / 60) + " min geleden";
-  return num(s / 3600, 1) + " uur geleden";
-}
+const BLOCK_CHIP = { "rijp": "rijp", "in de keten": "keten", "ingediend": "ingediend", "geweigerd": "weg", "verweesd": "weg" };
 
+// ------------------------------------------------------------- opmaak
+const isNum = (v) => typeof v === "number" && isFinite(v);
 function num(v, digits) {
-  if (typeof v !== "number" || !isFinite(v)) return "–";
+  if (!isNum(v)) return "–";
   return v.toLocaleString("nl-NL", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
-function hs(v) {
-  if (typeof v !== "number" || !isFinite(v)) return "–";
-  if (v >= 1e9) return num(v / 1e9, 2) + " GH/s";
-  if (v >= 1e6) return num(v / 1e6, 2) + " MH/s";
-  if (v >= 1e3) return num(v / 1e3, 2) + " kH/s";
-  return num(v, 0) + " H/s";
+// Hashrate als [getal, eenheid], zodat het grote getal en de eenheid apart kunnen.
+function hsParts(v) {
+  if (!isNum(v)) return ["–", ""];
+  if (v >= 1e9) return [num(v / 1e9, 2), "GH/s"];
+  if (v >= 1e6) return [num(v / 1e6, 2), "MH/s"];
+  if (v >= 1e3) return [num(v / 1e3, 2), "kH/s"];
+  return [num(v, 0), "H/s"];
 }
+function hs(v) { const p = hsParts(v); return p[1] ? p[0] + " " + p[1] : p[0]; }
 function diff(v) {
-  if (typeof v !== "number" || !isFinite(v) || v <= 0) return "–";
+  if (!isNum(v) || v <= 0) return "–";
+  if (v >= 1e12) return num(v / 1e12, 2) + " biljoen";
   if (v >= 1e9) return num(v / 1e9, 2) + " miljard";
   if (v >= 1e6) return num(v / 1e6, 2) + " miljoen";
   return num(v, 0);
 }
-function zmr(v) { return (typeof v === "number" && isFinite(v)) ? num(v, 4) + " ZMR" : "–"; }
-function eur(v) { return (typeof v === "number" && isFinite(v)) ? "€ " + num(v, 2) : "–"; }
-function usd(v, d) { return (typeof v === "number" && isFinite(v)) ? "$ " + num(v, d === undefined ? 2 : d) : "–"; }
+function pct(v) {
+  if (!isNum(v)) return "–";
+  if (v < 0.001) return "< 0,1 %";
+  return num(v * 100, v < 0.1 ? 1 : 0) + " %";
+}
+function zmr(v) { return isNum(v) ? num(v, 4) + " ZMR" : "–"; }
+function eur(v) { return isNum(v) ? "€ " + num(v, 2) : "–"; }
+function usd(v, d) { return isNum(v) ? "$ " + num(v, d === undefined ? 2 : d) : "–"; }
 function when(ts) {
-  if (typeof ts !== "number" || !isFinite(ts) || ts <= 0) return "–";
+  if (!isNum(ts) || ts <= 0) return "–";
   return new Date(ts * 1000).toLocaleString("nl-NL", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+}
+function clock(ts) {
+  return new Date(ts * 1000).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+}
+function ago(ts, now) {
+  if (!isNum(ts) || ts <= 0 || !isNum(now)) return "–";
+  const s = Math.max(0, now - ts);
+  if (s < 90) return Math.round(s) + " s geleden";
+  if (s < 5400) return Math.round(s / 60) + " min geleden";
+  return num(s / 3600, 1) + " uur geleden";
 }
 function set(id, text, cls) {
   const el = $(id);
@@ -74,7 +90,7 @@ function flash(text, bad) {
   const el = $("flash");
   el.textContent = text;
   el.className = "flash" + (bad ? " bad" : "");
-  el.hidden = false;
+  el.hidden = !text;
   clearTimeout(flash.t);
   flash.t = setTimeout(() => { el.hidden = true; }, 8000);
 }
@@ -93,8 +109,153 @@ async function post(path, body) {
   try { return await r.json(); } catch (e) { return { ok: false, msg: "Onverwacht antwoord (" + r.status + ")." }; }
 }
 
+// -------------------------------------------------------- grafiekjes
+// Een lijn met een vlak eronder, in een vaste ruimte van 600 breed. De svg
+// rekt mee met de breedte van het scherm.
+const W = 600;
+
+function chartPaths(points, x0, span, height, lo, hi) {
+  const H = height - 4;
+  const sx = (t) => Math.max(0, Math.min(W, (t - x0) / span * W));
+  const sy = (v) => 2 + H - (hi > lo ? (v - lo) / (hi - lo) : 0.5) * H;
+  let line = "", area = "", seg = [];
+  const flush = () => {
+    if (seg.length === 0) return;
+    if (seg.length === 1) seg.push([seg[0][0] + 0.5, seg[0][1]]);
+    line += "M" + seg.map((p) => p[0].toFixed(1) + " " + p[1].toFixed(1)).join("L");
+    area += "M" + seg[0][0].toFixed(1) + " " + height + "L" + seg.map((p) => p[0].toFixed(1) + " " + p[1].toFixed(1)).join("L") +
+      "L" + seg[seg.length - 1][0].toFixed(1) + " " + height + "Z";
+    seg = [];
+  };
+  for (const p of points) {
+    if (p.v === null) { flush(); continue; }
+    seg.push([sx(p.t), sy(p.v)]);
+  }
+  flush();
+  return [line, area];
+}
+
+function drawChart(fig, points, opts) {
+  const svg = fig.querySelector("svg");
+  const line = svg.querySelector(".line");
+  const area = svg.querySelector(".area");
+  const height = svg.viewBox.baseVal.height;
+  const vals = points.filter((p) => p.v !== null).map((p) => p.v);
+  fig.pts = points;
+  fig.opts = opts;
+  if (vals.length < 2) {
+    fig.classList.add("empty");
+    line.setAttribute("d", "");
+    area.setAttribute("d", "");
+    if (!fig.scrubbing) set(opts.readout, opts.emptyText);
+    return;
+  }
+  fig.classList.remove("empty");
+  let lo = opts.zero ? 0 : Math.min.apply(null, vals);
+  let hi = Math.max.apply(null, vals);
+  if (!opts.zero) { const pad = (hi - lo) * 0.15 || hi * 0.05; lo -= pad; hi += pad; }
+  else hi = hi * 1.12 || 1;
+  const d = chartPaths(points, opts.now - opts.span, opts.span, height, lo, hi);
+  line.setAttribute("d", d[0]);
+  area.setAttribute("d", d[1]);
+  if (!fig.drawn) {
+    fig.drawn = true;
+    line.setAttribute("pathLength", "1");
+    line.classList.add("draw");
+    line.addEventListener("animationend", () => {
+      line.classList.remove("draw");
+      line.removeAttribute("pathLength");
+    }, { once: true });
+  }
+  if (!fig.scrubbing) set(opts.readout, opts.summary(vals));
+}
+
+// Tikken of slepen over een grafiek: het dichtstbijzijnde punt.
+function scrubbable(fig) {
+  const cursor = fig.querySelector(".cursor");
+  const show = (ev) => {
+    const pts = (fig.pts || []).filter((p) => p.v !== null);
+    if (pts.length < 2) return;
+    const box = fig.querySelector("svg").getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width));
+    const t = fig.opts.now - fig.opts.span + frac * fig.opts.span;
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    const x = (best.t - (fig.opts.now - fig.opts.span)) / fig.opts.span;
+    cursor.style.left = (Math.max(0, Math.min(1, x)) * 100) + "%";
+    cursor.hidden = false;
+    fig.scrubbing = true;
+    const ro = $(fig.opts.readout);
+    ro.textContent = fig.opts.label(best);
+    ro.classList.add("on");
+  };
+  const hide = () => {
+    cursor.hidden = true;
+    fig.scrubbing = false;
+    $(fig.opts.readout).classList.remove("on");
+    if (fig.opts && fig.pts) drawChart(fig, fig.pts, fig.opts);
+  };
+  fig.addEventListener("pointerdown", show);
+  fig.addEventListener("pointermove", (ev) => { if (ev.pointerType === "mouse" || ev.buttons) show(ev); });
+  fig.addEventListener("pointerleave", hide);
+  fig.addEventListener("pointercancel", hide);
+  fig.addEventListener("pointerup", (ev) => { if (ev.pointerType !== "mouse") setTimeout(hide, 2500); });
+}
+
+function renderCharts() {
+  if (!hist) return;
+  const now = hist.now;
+  const hsPts = (hist.hs || []).map((r) => ({ t: r[0], v: r[1] }));
+  drawChart($("fig-hs"), hsPts, {
+    now: now, span: 86400, zero: true, readout: "hs-readout",
+    emptyText: "De grafiek vult zich vanzelf: elke 5 minuten een punt.",
+    summary: (vals) => {
+      const on = vals.filter((v) => v > 0);
+      return on.length ? "gemiddeld " + hs(on.reduce((a, b) => a + b, 0) / on.length) + " als hij mint" : "de laatste 24 uur niet gemind";
+    },
+    label: (p) => "om " + clock(p.t) + ": " + (p.v > 0 ? hs(p.v) : "mint niet"),
+  });
+  const net = (hist.net || []).map((r) => ({ t: r[0], v: r[1] }));
+  const liveT = last && last.network ? (last.network.ts || now) : null;
+  if (liveT && isNum(last.network.hashes_per_block) && (net.length === 0 || liveT > net[net.length - 1].t)) {
+    net.push({ t: liveT, v: last.network.hashes_per_block });
+  }
+  // De keten is jong: begint de geschiedenis later dan 7 dagen geleden, dan
+  // begint de grafiek bij het eerste punt.
+  const week = 7 * 86400;
+  const first = net.length ? net[0].t : now - week;
+  const span = Math.max(3600, Math.min(week, now - first));
+  set("diff-from", span < week - 3600 ? "sinds " + new Date(first * 1000).toLocaleDateString("nl-NL",
+    { day: "numeric", month: "short" }) : "7 dagen geleden");
+  drawChart($("fig-diff"), net, {
+    now: now, span: span, zero: false, readout: "diff-readout",
+    emptyText: "Nog geen geschiedenis van de explorer.",
+    summary: (vals) => "van " + diff(Math.min.apply(null, vals)) + " tot " + diff(Math.max.apply(null, vals)),
+    label: (p) => new Date(p.t * 1000).toLocaleString("nl-NL", { weekday: "short", hour: "2-digit", minute: "2-digit" }) +
+      ": " + diff(p.v),
+  });
+  renderTrend();
+}
+
+// Hoeveel de moeilijkheid in 24 uur veranderde.
+function renderTrend() {
+  const el = $("diff-trend");
+  const nw = last && last.network;
+  const rows = hist && hist.net ? hist.net : [];
+  if (!nw || !isNum(nw.hashes_per_block) || rows.length === 0) { set("diff-trend", "", "trend"); return; }
+  const target = (nw.ts || hist.now) - 86400;
+  let old = null;
+  for (const r of rows) if (r[0] <= target + 3600) old = r;
+  if (!old || !isNum(old[1]) || old[1] <= 0 || target - old[0] > 6 * 3600) { set("diff-trend", "", "trend"); return; }
+  const change = (nw.hashes_per_block - old[1]) / old[1];
+  const sign = change > 0 ? "+" : change < 0 ? "−" : "";
+  el.textContent = sign + num(Math.abs(change) * 100, 1) + " % in 24 uur";
+  el.className = "trend " + (change > 0.005 ? "up" : change < -0.005 ? "down" : "");
+}
+
+// ------------------------------------------------------------ status
 function fillForm(s) {
-  form.mode.value = s.mode === "solo" ? "solo" : "pool";
+  for (const r of form.querySelectorAll('input[name="mode"]')) r.checked = (r.value === (s.mode === "solo" ? "solo" : "pool"));
   form.address.value = s.address || "";
   form.pool.value = s.pool || "";
   form.pool_tls.checked = !!s.pool_tls;
@@ -112,12 +273,58 @@ function fillForm(s) {
   formDirty = false;
 }
 
+function renderThreads(d, m) {
+  const cpus = isNum(d.cpus) && d.cpus > 0 ? Math.min(d.cpus, 64) : 12;
+  let cores = isNum(d.cores) && d.cores > 0 ? Math.min(d.cores, cpus) : cpus;
+  const perCore = Math.max(1, Math.round(cpus / cores));
+  const used = m && isNum(m.threads) ? m.threads : 0;
+  const box = $("threads-cells");
+  // Eén kolom per kern; de miner kiest eerst één thread op elke kern.
+  if (box.childElementCount !== cores * Math.min(perCore, 2)) {
+    box.replaceChildren();
+    box.classList.toggle("one-row", perCore === 1);
+    for (let c = 0; c < cores; c++) {
+      for (let r = 0; r < Math.min(perCore, 2); r++) {
+        const cell = document.createElement("span");
+        cell.dataset.core = String(c);
+        cell.dataset.level = String(r);
+        box.appendChild(cell);
+      }
+    }
+  }
+  for (const cell of box.children) {
+    const c = Number(cell.dataset.core), r = Number(cell.dataset.level);
+    cell.className = r * cores + c < used ? "on" : "";
+  }
+  const setT = m && isNum(m.threads) ? m.threads : d.settings.threads;
+  set("threads-txt", (used ? used : setT + " ingesteld") + " van " + cpus +
+    (perCore > 1 ? " (" + cores + " kernen)" : ""));
+}
+
+function renderTemp(d) {
+  const t = d.cpu_temp_c;
+  const fill = $("temp-fill");
+  if (!isNum(t)) {
+    set("temp-txt", "niet te lezen");
+    fill.style.width = "0%";
+    return;
+  }
+  set("temp-txt", num(t, 1) + " °C");
+  fill.style.width = (Math.max(0, Math.min(1, (t - 30) / 65)) * 100) + "%";
+  fill.className = "fill" + (t >= 85 ? " hot" : t >= 75 ? " warm" : "");
+}
+
 function render(d) {
   // Na een update is deze pagina verouderd: opnieuw laden, maar niet midden in het typen.
   if (pageVersion === null) pageVersion = d.app_version;
   else if (d.app_version !== pageVersion && !formDirty) { location.reload(); return; }
+  last = d;
+  const solo = d.settings.mode === "solo";
+  set("mode-pill", solo ? "Solo" : "Pool", "pill " + (solo ? "solo" : "pool"));
+
   const st = STATE_TEXT[d.state] || STATE_TEXT.ONBEKEND;
-  set("state", st[0], "state " + st[1]);
+  set("state", st[0], "state");
+  $("state-dot").className = "dot " + st[1];
   set("reason", d.reason || "");
   $("btn-start").disabled = d.armed && !(d.guard && d.guard.paused);
   $("btn-stop").disabled = !d.armed;
@@ -136,9 +343,29 @@ function render(d) {
     notes.appendChild(li);
   }
 
+  // De machine
   const m = d.miner && !d.miner_stale ? d.miner : null;
   const sum = m && m.miner ? m.miner : null;
   const hr = sum ? sum.hashrate : [null, null, null];
+  const running = d.state === "DRAAIT";
+  let big = null, sub = "hashrate, gemiddeld over 15 minuten";
+  if (running && isNum(hr[2])) big = hr[2];
+  else if (running && isNum(hr[1])) { big = hr[1]; sub = "hashrate over de laatste minuut (het kwartiergemiddelde volgt)"; }
+  else if (running && isNum(hr[0])) { big = hr[0]; sub = "hashrate over 10 seconden"; }
+  else if (!running) sub = "de miner mint nu niet";
+  const parts = hsParts(big);
+  set("hr-big", parts[0]);
+  set("hr-unit", parts[1]);
+  set("hr-sub", sub);
+  const connected = sum && typeof sum.pool === "string" ? sum.pool : null;
+  const viaNode = !!(connected && d.solo_bridge && connected.indexOf(d.solo_bridge) === 0);
+  if (!running) set("via", "", "via");
+  else if (viaNode) set("via", "solo via je eigen node", "via node");
+  else set("via", solo ? "via de pool (reserve)" : "via de pool", "via");
+  renderThreads(d, m);
+  renderTemp(d);
+
+  // Details van de miner
   set("hr10", hs(hr[0])); set("hr60", hs(hr[1])); set("hr15", hs(hr[2]));
   if (sum && typeof sum.shares_good === "number") {
     set("sh-ok", num(sum.shares_good, 0));
@@ -146,31 +373,46 @@ function render(d) {
   } else { set("sh-ok", "–"); set("sh-bad", "–"); }
   set("best-now", diff(sum && sum.best_diff));
   set("best-ever", diff(d.best_share) + (d.best_share && d.best_share_ts ? " (" + when(d.best_share_ts) + ")" : ""));
-  set("threads", m && m.threads ? String(m.threads) : String(d.settings.threads) + " (ingesteld)");
-  const connected = sum && typeof sum.pool === "string" ? sum.pool : null;
-  const viaNode = !!(connected && d.solo_bridge && connected.indexOf(d.solo_bridge) === 0);
   set("pool", viaNode ? "eigen node (solo)" : (connected || (m && m.pool) || d.settings.pool));
   set("minerver", (d.miner && (d.miner.miner_version || d.miner.miner_version_error)) || "–");
-  set("temp", typeof d.cpu_temp_c === "number" ? num(d.cpu_temp_c, 1) + " °C" : "niet te lezen");
   const h = d.heat;
-  set("heat", !h ? "–" : typeof d.cpu_temp_c !== "number" ? "werkt nu niet" :
+  set("heat", !h ? "–" : !isNum(d.cpu_temp_c) ? "werkt nu niet" :
     h.paused ? "Gepauzeerd tot onder " + num(h.resume_c, 0) + " °C" : "Pauzeert bij " + num(h.limit_c, 0) + " °C");
 
+  // Moeilijkheid en netwerk
   const c = d.check;
+  const nw = d.network || (c && c.network) || null;
+  const per = nw && isNum(nw.hashes_per_block) ? nw.hashes_per_block : null;
+  set("diff-big", diff(per));
+  set("net-hs", nw ? hs(nw.net_hs) : "–");
+  set("blocktime", nw && isNum(nw.block_time_s) ? num(nw.block_time_s, 1) + " s" : "–");
+  set("height", nw && isNum(nw.height) ? num(nw.height, 0) : "–");
+  if (per && isNum(d.best_share)) {
+    set("best-vs", "Je beste share ooit kostte " + diff(d.best_share) + " pogingen: " +
+      pct(d.best_share / per) + " van een blok. Komt een share boven de moeilijkheid uit, dan is het een blok.");
+  } else set("best-vs", "");
+  const parts2 = [];
+  if (nw && isNum(nw.difficulty)) parts2.push("Op de explorer staat dit als " + num(nw.difficulty, 0) + " (een veelvoud van de laagste moeilijkheid).");
+  if (nw) parts2.push("Bron: " + (nw.source || "explorer") + ", bijgewerkt " + ago(nw.ts || (c && c.ts), d.now) + ".");
+  if (d.network_error) parts2.push(d.network_error);
+  set("diff-explorer", parts2.join(" "));
+
+  // Opbrengst
   const e = c && c.estimate;
+  if (e && e.net_eur_day !== null) set("net-day", eur(e.net_eur_day), "big " + (e.net_eur_day < 0 ? "neg" : "pos"));
+  else set("net-day", "–", "big");
   set("zmr-day", e ? zmr(e.zmr_day) : "–");
   set("rev-day", e && e.revenue_eur_day !== null ? eur(e.revenue_eur_day) + " (" + usd(e.revenue_usd_day) + ")" : "–");
   set("pow-day", e ? eur(e.power_eur_day) : "–");
-  if (e && e.net_eur_day !== null) {
-    set("net-day", eur(e.net_eur_day), e.net_eur_day < 0 ? "neg" : "pos");
-  } else { set("net-day", "–", ""); }
   set("own-hs", e ? hs(e.own_hs) + " (" + (c.own_hs_source || "") + ")" : (c ? (c.own_hs_source || "–") : "–"));
   set("price", c && c.price_usd ? usd(c.price_usd, 4) + " (" + c.price_source + ")" : (c ? c.price_source : "–"));
   set("bidask", c && (c.bid_usd || c.ask_usd) ? usd(c.bid_usd, 4) + " / " + usd(c.ask_usd, 4) : "–");
-  set("volume", c && typeof c.volume_usd_24h === "number" ? usd(c.volume_usd_24h, 0) : "–");
+  set("volume", c && isNum(c.volume_usd_24h) ? usd(c.volume_usd_24h, 0) : "–");
   set("fee", c ? num(c.fee_pct, 2) + " % (" + c.fee_source + ")" : "–");
+  set("share", e ? num(e.share * 100, 5) + " %" : "–");
   set("est-time", c ? "Schatting van " + when(c.ts) + ". Geen belofte: koers, moeilijkheid en geluk veranderen steeds." : "Nog geen schatting gemaakt.");
 
+  // Winstbewaker
   const g = d.guard || {};
   set("guard-state", g.paused ? "Gepauzeerd" : "Waakt");
   set("guard-neg", num(g.hours_negative || 0, 1) + " uur");
@@ -180,12 +422,7 @@ function render(d) {
   set("guard-next", when(g.next_check));
   set("guard-reason", g.reason || "");
 
-  const n = c && c.network;
-  set("net-hs", n ? hs(n.net_hs) : "–");
-  set("blocktime", n ? num(n.block_time_s, 1) + " s (doel 75 s)" : "–");
-  set("height", n && typeof n.height === "number" ? num(n.height, 0) : "–");
-  set("share", e ? num(e.share * 100, 5) + " %" : "–");
-  set("net-source", n ? "Bron: " + n.source + "." : "");
+  // Pool
   const a = d.pool_account;
   if (!d.official_pool) {
     set("bal", "deze pool heeft geen bekende koppeling");
@@ -196,7 +433,8 @@ function render(d) {
     set("inflight", a ? zmr(a.in_flight_zmr) : "–");
     set("paid", a ? zmr(a.paid_zmr) : "–");
   }
-  set("minpay", c && c.pool && typeof c.pool.min_payout_zmr === "number" ? zmr(c.pool.min_payout_zmr) : "–");
+  set("minpay", c && c.pool && isNum(c.pool.min_payout_zmr) ? zmr(c.pool.min_payout_zmr) : "–");
+  set("net-source", c && c.network ? "Netwerkcijfers voor de schatting: " + c.network.source + "." : "");
 
   renderNode(d, viaNode);
 
@@ -205,7 +443,14 @@ function render(d) {
   if (!formFilled || !formDirty) fillForm(d.settings);
 
   set("log", d.miner && d.miner.log ? d.miner.log.join("\n") : "");
-  set("foot", "Zecnero Miner " + d.app_version + " · bijgewerkt " + when(d.now));
+  set("foot", "Zecnero Miner " + d.app_version + ", bijgewerkt " + when(d.now));
+  renderCharts();
+}
+
+function gate(id, state, text) {
+  const li = $(id);
+  li.className = state;
+  if (text) li.textContent = text;
 }
 
 function renderNode(d, viaNode) {
@@ -217,40 +462,79 @@ function renderNode(d, viaNode) {
   const st = n ? (NODE_TEXT[n.state] || NODE_TEXT.ONBEKEND) : ["Geen status", "bad"];
   set("node-state", st[0], st[1]);
   set("node-reason", n ? (n.reason || "") : "De node-container geeft geen recente status.");
-  if (n && typeof n.height === "number") {
-    set("node-height", num(n.height, 0) + (typeof n.est_height === "number" && n.est_height > n.height + 2 ?
-      " van ongeveer " + num(n.est_height, 0) : ""));
-  } else set("node-height", "–");
-  set("node-peers", n && typeof n.peers === "number" ? num(n.peers, 0) : "–");
-  set("node-tip", n && typeof n.tip_age_s === "number" ? (n.tip_age_s < 90 ? n.tip_age_s + " s oud" :
+
+  const so = d.solo_live || (d.check && d.check.solo);
+  set("solo-chance", so ? pct(so.chance_day) : "–");
+  set("solo-every", so ? num(so.days_per_block, 1) : "–");
+  set("solo-30", so ? pct(so.chance_30d) : "–");
+
+  const behind = n && isNum(n.est_height) && isNum(n.height) && n.est_height > n.height + 2;
+  set("node-tip", n && isNum(n.tip_age_s) ? (n.tip_age_s < 90 ? n.tip_age_s + " s oud" :
     Math.round(n.tip_age_s / 60) + " min oud") : "–");
+  set("node-shares", n ? num(n.shares || 0, 0) + (n.last_login ? ", verbonden " + ago(n.last_login, d.now) : "") : "–");
+  set("node-version", n ? (n.node_version || "–").replace("zecnerod ", "") + " / " +
+    (n.bridge_version || "–").replace("zecnero-bridge ", "") : "–");
+
+  // De controles, in de volgorde waarin de bewaker ze doet. Grijs: nog niet aan de beurt.
+  const on = !!(n && n.node_running);
   const ex = n && n.explorer;
-  set("node-explorer", !ex ? "–" : ex.ok === true ? "ja (" + ago(ex.ts, d.now) + ")" :
-    ex.ok === false ? "NEE: " + (ex.note || "") : (ex.note || "nog niet vergeleken"));
-  set("node-template", n && typeof n.template_s === "number" ? "goedgekeurd in " + num(n.template_s, 1) + " s (" +
-    ago(n.template_ts, d.now) + ")" : "nog niet");
-  set("node-bridge", n && n.bridge_running ? "aan sinds " + when(n.bridge_since) : "uit");
-  set("node-via", viaNode ? "de eigen node" : "de pool (reserve)");
-  set("node-shares", n ? num(n.shares || 0, 0) + (n.last_login ? " · miner verbonden " + ago(n.last_login, d.now) : "") : "–");
-  const so = d.check && d.check.solo;
-  set("solo-chance", so ? num(so.chance_day * 100, 1) + " % (binnen 30 dagen " + num(so.chance_30d * 100, 0) + " %)" : "–");
-  set("solo-every", so ? num(so.days_per_block, 1) + " dagen" : "–");
-  const blocks = n && n.blocks ? n.blocks : [];
-  set("solo-blocks", blocks.length === 0 ? "nog geen" : blocks.slice(-5).reverse().map((b) =>
-    "blok " + num(b.height, 0) + ": " + b.status + (typeof b.conf === "number" ? " (" + b.conf + " bevestigingen)" : "")
-  ).join(" · "));
-  set("node-version", n ? (n.node_version || "–") + " / " + (n.bridge_version || "–") : "–");
+  gate("gate-sync", !n ? "bad" : !on ? "" : behind || n.state === "SYNC" || n.state === "START" ? "wait" : "ok",
+    n && isNum(n.height) ? (behind ? "De node haalt de keten in: blok " + num(n.height, 0) + " van ongeveer " +
+      num(n.est_height, 0) : "De node is bij met de keten (blok " + num(n.height, 0) + ")") : "De node is bij met de keten");
+  gate("gate-peers", !on ? "" : isNum(n.peers) && n.peers >= 2 ? "ok" : "wait",
+    on && isNum(n.peers) ? n.peers + " verbindingen met andere nodes" : "Genoeg verbindingen met andere nodes");
+  gate("gate-explorer", !on || !ex ? "" : ex.ok === true ? "ok" : ex.ok === false ? "bad" : "wait",
+    !ex ? "Zelfde keten als de explorer" : ex.ok === true ? "Zelfde keten als de explorer (" + ago(ex.ts, d.now) + ")" :
+      ex.ok === false ? "Andere keten dan de explorer: " + (ex.note || "") : "Zelfde keten als de explorer: " + (ex.note || "nog niet vergeleken"));
+  gate("gate-template", !on ? "" : isNum(n.template_s) ? "ok" : "wait",
+    on && isNum(n.template_s) ? "Proefblok goedgekeurd in " + num(n.template_s, 1) + " s (" + ago(n.template_ts, d.now) + ")" :
+      "Proefblok goedgekeurd");
+  gate("gate-bridge", !on ? "" : n.bridge_running ? "ok" : "wait",
+    on && n.bridge_running ? "Brug voor de miner staat aan sinds " + clock(n.bridge_since) : "Brug voor de miner staat aan");
+  gate("gate-via", !on ? "" : viaNode ? "ok" : n.bridge_running ? "wait" : "",
+    viaNode ? "De miner mint via de eigen node" : "De miner mint via de eigen node (nu nog via de pool)");
+
+  const list = $("solo-blocks");
+  list.replaceChildren();
+  const blocks = n && n.blocks ? n.blocks.slice(-10).reverse() : [];
+  if (blocks.length === 0) {
+    const li = document.createElement("li");
+    li.className = "none";
+    li.textContent = "Nog geen blok gevonden.";
+    list.appendChild(li);
+  }
+  for (const b of blocks) {
+    const li = document.createElement("li");
+    const left = document.createElement("span");
+    left.textContent = "Blok " + num(b.height, 0) + (isNum(b.conf) ? ", " + b.conf + " bevestigingen" : "") +
+      (b.ts ? ", " + when(b.ts) : "");
+    const chip = document.createElement("span");
+    chip.className = "chip " + (BLOCK_CHIP[b.status] || "");
+    chip.textContent = b.status;
+    li.append(left, chip);
+    list.appendChild(li);
+  }
   set("node-log", n && n.log ? n.log.join("\n") : "");
   set("bridge-log", n && n.bridge_log ? n.bridge_log.join("\n") : "");
 }
 
+// --------------------------------------------------------------- laden
 async function load() {
   try {
     const r = await fetch("/api/status", { cache: "no-store" });
     render(await r.json());
   } catch (e) {
-    set("state", "Geen verbinding", "state bad");
+    set("state", "Geen verbinding", "state");
+    $("state-dot").className = "dot bad";
   }
+}
+
+async function loadHistory() {
+  try {
+    const r = await fetch("/api/history", { cache: "no-store" });
+    hist = await r.json();
+    renderCharts();
+  } catch (e) { /* de grafiek wacht op de volgende keer */ }
 }
 
 $("btn-start").addEventListener("click", async () => {
@@ -266,7 +550,7 @@ $("btn-stop").addEventListener("click", async () => {
 $("btn-refresh").addEventListener("click", async () => {
   const r = await post("/api/refresh");
   flash(r.msg || "", !r.ok);
-  setTimeout(load, 6000);
+  setTimeout(() => { load(); loadHistory(); }, 6000);
 });
 
 form.addEventListener("input", () => { formDirty = true; });
@@ -277,8 +561,9 @@ form.pool.addEventListener("change", () => {
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   for (const el of form.querySelectorAll("[data-err]")) el.textContent = "";
+  const mode = form.querySelector('input[name="mode"]:checked');
   const body = {
-    mode: form.mode.value,
+    mode: mode ? mode.value : "pool",
     address: form.address.value,
     pool: form.pool.value,
     pool_tls: form.pool_tls.checked,
@@ -307,5 +592,9 @@ form.addEventListener("submit", async (ev) => {
   load();
 });
 
+scrubbable($("fig-hs"));
+scrubbable($("fig-diff"));
 load();
+loadHistory();
 setInterval(load, 5000);
+setInterval(loadHistory, 60000);

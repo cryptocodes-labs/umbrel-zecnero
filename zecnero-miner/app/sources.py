@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 
 EXPLORER_STATS_URL = "https://explorer.zecnero.org/api/stats"
+EXPLORER_V1 = "https://explorer.zecnero.org/api/v1"
 POOL_API = "https://pool.zecnero.org/api"
 NOIRTRADE_TICKERS_URL = "https://noirtrade.com/api/v1/tickers"
 NOIRTRADE_PAIR = "ZMR_USDT"
@@ -78,14 +79,34 @@ def parse_explorer_stats(obj, now=None):
     tip_time = _num(d.get("tip_time"))
     if now is not None and tip_time is not None and now - tip_time > EXPLORER_MAX_AGE_S:
         raise SourceError("explorer: loopt achter (laatste blok ouder dan 3 uur)")
+    difficulty, per_block = parse_difficulty(d.get("difficulty"))
     return {
         "net_hs": net_hs,
         "block_time_s": block_time,
         "window_blocks": int(blocks),
         "height": int(height) if height is not None and height >= 0 else None,
         "tip_time": int(tip_time) if tip_time is not None else None,
+        "difficulty": difficulty,
+        "hashes_per_block": per_block,
         "source": "explorer.zecnero.org",
     }
+
+
+def parse_difficulty(obj):
+    """De moeilijkheid uit /api/stats, als (getal van de explorer, hashes per blok).
+
+    Twee schalen voor hetzelfde: 'value' is een veelvoud van de laagst mogelijke
+    moeilijkheid (zo staat het op de explorer), 'expected_hashes_per_block' is
+    hoeveel pogingen een blok gemiddeld kost. Dat laatste is dezelfde schaal als
+    de shares van de miner. Ontbreekt het of klopt het niet, dan (None, None):
+    de rest van de berekening hangt hier niet van af."""
+    if not isinstance(obj, dict):
+        return None, None
+    value = _num(obj.get("value"))
+    per_block = _num(obj.get("expected_hashes_per_block"))
+    value = value if value is not None and 0 < value < 1e30 else None
+    per_block = per_block if per_block is not None and 1 <= per_block < 1e30 else None
+    return value, per_block
 
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -104,6 +125,51 @@ def parse_explorer_tip(obj):
     if not isinstance(tip, str) or not _HASH_RE.match(tip):
         raise SourceError("explorer: laatste blok ontbreekt")
     return {"height": int(height), "tip_hash": tip}
+
+
+DIFF_HISTORY_DAYS = 7
+DIFF_HISTORY_STEP = 48          # blokken tussen twee punten: ongeveer een uur
+
+
+def parse_difficulty_history(obj, scale):
+    """/api/v1/difficulty/history van de explorer -> [[tijd, hashes per blok,
+    netwerk-hashrate of None], …], oplopend in tijd.
+
+    De explorer geeft de moeilijkheid als veelvoud van de laagste moeilijkheid;
+    'scale' (hashes per blok gedeeld door dat getal, uit /api/stats) zet dat om
+    naar dezelfde schaal als op het dashboard."""
+    d = _dict(obj, "explorer")
+    points = d.get("points")
+    if not isinstance(points, list) or len(points) > 5000:
+        raise SourceError("explorer: geen geschiedenis van de moeilijkheid")
+    if not (isinstance(scale, (int, float)) and math.isfinite(scale) and 1 <= scale < 1e12):
+        raise SourceError("explorer: schaal van de moeilijkheid onbekend")
+    out = []
+    for p in points:
+        if not isinstance(p, dict):
+            continue
+        ts, value = _num(p.get("time")), _num(p.get("difficulty"))
+        if ts is None or value is None or value <= 0 or value >= 1e24:
+            continue
+        net = _num(p.get("hashes_per_second"))
+        net = net if net is not None and 0 < net < 1e24 else None
+        if out and int(ts) <= out[-1][0]:
+            continue
+        out.append([int(ts), value * scale, net])
+    if not out:
+        raise SourceError("explorer: geschiedenis van de moeilijkheid is leeg")
+    return out
+
+
+def difficulty_history_url(height):
+    """Een punt per ongeveer een uur, over de laatste 7 dagen (bij 75 s per blok)."""
+    start = max(0, int(height) - DIFF_HISTORY_DAYS * 86400 // 75)
+    return (f"{EXPLORER_V1}/difficulty/history?from={start}&to={int(height)}"
+            f"&step={DIFF_HISTORY_STEP}&window={DIFF_HISTORY_STEP}")
+
+
+def fetch_difficulty_history(height, scale, get=None):
+    return parse_difficulty_history((get or http_get_json)(difficulty_history_url(height)), scale)
 
 
 def fetch_explorer_tip(get=None):
