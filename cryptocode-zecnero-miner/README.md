@@ -1,0 +1,220 @@
+# Zecnero Miner voor Umbrel
+
+Mint Zecnero (ZMR, algoritme `rx/zecnero2`) op de processor van je Umbrel. De
+miner is ondergeschikt aan alles wat er verder draait, en een winstbewaker zet
+hem stil als het geld kost.
+
+**Alle bedragen in de app zijn een schatting.** Geen belofte en geen advies.
+
+## Eerlijk over de risico's
+
+- **Nieuwe munt.** Zecnero bestaat pas sinds december 2026. Koers en
+  moeilijkheid kunnen in dagen sterk veranderen. De munt kan waardeloos worden.
+- **Eén anonieme ontwikkelaar, geen externe audit.** Niemand heeft de code
+  onafhankelijk nagekeken. De officiële programma's zijn niet door anderen na
+  te bouwen met exact hetzelfde resultaat.
+- **Dunne markt.** Op 15 december 2026 was het dagvolume op NoirTrade ongeveer
+  600 dollar, tegen ruim 12.000 dollar aan nieuwe munten per dag. Een prijs op
+  het scherm betekent niet dat je voor die prijs kunt verkopen. De app
+  waarschuwt als het volume onder 10% van de dagproductie ligt.
+- **De miner is code van een derde.** Deze app behandelt hem als
+  onbetrouwbaar (zie Afscherming). Dat beperkt de schade; het maakt de code
+  niet betrouwbaar.
+
+De app vraagt **nooit** om een seed of private key, bewaart ze niet, en kan
+niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
+
+## Wat de app doet
+
+- **Na installatie staat de miner op GESTOPT.** Hij begint pas als je een
+  geldig uitbetaaladres (unified, begint met `nu1`) hebt ingevuld én op Start
+  klikt. Je keuze (gestart of gestopt) blijft bewaard na een herstart.
+- **Eerste 15 minuten na het opstarten van de Umbrel doet hij niets**, zodat
+  je andere apps eerst op gang komen.
+- **Standaard 4 threads**, instelbaar van 1 tot 8.
+- **Laagste prioriteit**: XMRig `cpu-priority 0`, `nice 19`, `SCHED_IDLE` en
+  het laagste Docker-gewicht (`cpu_shares: 2`). Zodra iets anders de processor
+  wil, krijgt dat voorrang.
+- **Geheugengrens 3 GB**, zonder swap erbij.
+- **Geen dev fee.** In de broncode staat de donatie op 0 (standaard en
+  minimum); de bouw stopt als dat ooit anders is. De miner start bovendien met
+  `--donate-level=0`.
+
+### Threads en de processorgrens
+
+Een Umbrel-app kan de Docker-grens `cpus` niet laten meebewegen met een
+instelling in het dashboard. Daarom twee lagen:
+
+1. `cpus: 8` in `docker-compose.yml` is het harde plafond (het maximum van de
+   instelling).
+2. De bewaker in de container start de miner met precies zoveel threads als
+   jij instelt en pint hem vast op evenveel processorkernen, zo veel mogelijk
+   op verschillende fysieke kernen. Met 4 threads gebruikt de miner dan 4 van
+   de 12.
+
+Eerlijk: laag 2 is een afspraak die de miner zelf zou kunnen verbreken, want
+hij draait in dezelfde container als de bewaker. Wat Docker hard afdwingt is
+laag 1 (hooguit 8), het laagste gewicht (`cpu_shares: 2`) en de geheugengrens.
+Wil je een hard plafond van 4, zet dan `cpus: 4` in `docker-compose.yml` en
+stel niet meer dan 4 threads in.
+
+### Stroom en Krakpot
+
+Processor en ingebouwde GPU delen in deze mini-pc samen 15 tot 25 watt. Draait
+Krakpot tegelijk op de GPU, dan gaan beide langzamer en klopt het ingevulde
+extra vermogen (standaard 12 watt) minder goed. Meet het liefst zelf met een
+stekkermeter en vul dat getal in.
+
+## Winstbewaker
+
+Elk uur:
+
+    eigen hashrate / netwerk-hashrate × 6,0625 × (86400 / werkelijke bloktijd) × (1 − poolfee) = ZMR per dag
+    ZMR per dag × prijs = dollar per dag
+    dollar per dag − stroomkosten = netto
+
+- 6,0625 ZMR is de blokbeloning van 6,25 min 3% voor de oprichter.
+- Netwerk-hashrate en werkelijke bloktijd: `explorer.zecnero.org` (valt die
+  weg: het netwerkcijfer van de pool, met 75 seconden als bloktijd).
+- Prijs: de **laatste prijs** van ZMR/USDT op NoirTrade. Het bod staat ernaast.
+  Valt NoirTrade weg, dan geldt de handmatige prijs die je zelf invult.
+- Stroomkosten: extra watt × 24 uur × prijs per kWh, omgerekend met de koers
+  EUR/USD die je invult.
+- Staat het netto bedrag langer dan de drempel (standaard 6 uur) onder nul,
+  dan **pauzeert** de miner. Het dashboard toont de reden; met een
+  ntfy-onderwerp krijg je ook een melding.
+- **Automatisch hervatten gebeurt alleen als je dat aanvinkt.** Anders druk je
+  zelf op Start.
+- Is er geen prijs of geen netwerkcijfer, dan rekent de bewaker niet en
+  pauzeert hij ook niet: onbekend telt niet als verlies.
+
+## Afscherming
+
+| Maatregel | Hoe |
+| --- | --- |
+| Zelf gebouwd | Uit de openbare broncode op gitlab.com/zecnero, op één vaste commit. De bouwstraat controleert de handtekening van de officiële release en dat die dezelfde commit noemt. |
+| Geen beheerrechten | Niet privileged, `cap_drop: ALL`, `no-new-privileges`, gebruiker 1000 (niet root). |
+| Alleen-lezen | `read_only: true`; alleen `/tmp` (16 MB, in het geheugen) is beschrijfbaar. |
+| Geen toegang tot de host | Geen host-netwerk, geen devices, geen docker-socket, geen host-mappen. Alleen de eigen app-data. |
+| Miner gescheiden van het dashboard | Twee containers. De miner kan de opdrachten alleen lezen en alleen zijn eigen status schrijven. Je instellingen staan in een map die de miner niet ziet. |
+| Geen MSR-aanpassing | Uitgezet bij het bouwen (`WITH_MSR=OFF`) en bij het starten (`--randomx-wrmsr=-1`). Geen host-sysctl's. |
+| XMRig-API alleen intern | Luistert op 127.0.0.1 in de miner-container, met een willekeurige toegangscode. Geen poort gepubliceerd. |
+| Knoppen alleen via je Umbrel-login | Start, Stop en instellingen werken alleen via de Umbrel-proxy, niet vanuit andere apps. |
+| Poolverbinding | TLS, met de vingerafdruk van het officiële poolcertificaat vastgezet. |
+
+**Wat overblijft:** de miner-container zit op hetzelfde Docker-netwerk als je
+andere Umbrel-apps en heeft internet nodig voor de pool. Hij kan dus proberen
+andere apps op het netwerk aan te spreken, net als elke andere Umbrel-app. Een
+kernel-lek waarmee code uit een container breekt, houdt dit ook niet tegen.
+De miner kan ook zijn eigen statusmap volschrijven en zo schijfruimte van je
+Umbrel opmaken; daar zit geen grens op.
+
+## Huge pages (optioneel, jouw keuze)
+
+De app zet dit **niet** zelf aan. Huge pages maken RandomX meestal merkbaar
+sneller, maar reserveren vast geheugen dat andere apps dan niet meer kunnen
+gebruiken.
+
+Aanzetten op de Umbrel (in een terminal, vraagt je wachtwoord):
+
+```bash
+sudo sysctl -w vm.nr_hugepages=1280
+```
+
+Dat reserveert 1280 × 2 MB = **ongeveer 2,5 GB** werkgeheugen, tot je het
+terugzet of de Umbrel herstart. Op een machine met 16 GB is dat veel: kijk
+eerst of je andere apps genoeg overhouden.
+
+Terugzetten:
+
+```bash
+sudo sysctl -w vm.nr_hugepages=0
+```
+
+Of de miner in zijn afgeschermde container de huge pages ook echt gebruikt, is
+niet vooraf getest. Je ziet het in het dashboard onder "Laatste regels van de
+miner" (regel met `huge pages`). Zie je daar 0%, zet het dan weer terug.
+
+## Installeren
+
+1. **De winkel moet openbaar zijn.** Umbrel kan een privé-repository niet
+   lezen. Daarom staat deze app in een eigen, openbare repository.
+2. **GitHub: het image op Public.** Na de eerste geslaagde bouw staat het
+   image bij https://github.com/cryptocodes-labs?tab=packages. Open
+   `cryptocode-zecnero-miner` → Package settings → Change visibility → Public.
+3. **Umbrel: winkel toevoegen.** App Store → de drie puntjes rechtsboven →
+   Community App Stores → plak `https://github.com/cryptocodes-labs/umbrel-zecnero`
+   → Add.
+4. **Installeren.** Open de winkel Cryptocode → Zecnero Miner → Install.
+5. **Adres invullen.** Open de app, vul bij Instellingen je `nu1…`-adres in en
+   klik op Bewaren. Controleer het adres teken voor teken: een uitbetaling naar
+   een verkeerd adres is niet terug te halen.
+6. **Start.** Klik op Start. Na een herstart van de Umbrel wacht de miner
+   eerst 15 minuten.
+
+## Bijwerken
+
+- Een geïnstalleerde app draait vanuit een **kopie** in
+  `~/umbrel/app-data/cryptocode-zecnero-miner/`. Een wijziging op GitHub komt
+  daar pas terecht via een update.
+- Een update verschijnt in Umbrel alleen als het **versienummer** in
+  `umbrel-app.yml` omhoog is gegaan. Daarna: App Store → Updates → Update.
+- Images staan op `ghcr.io/cryptocodes-labs` en zijn in `docker-compose.yml`
+  op vingerafdruk (digest) vastgezet. Een uitgebrachte versie wordt nooit
+  overschreven.
+- Verander je met de hand iets aan omgevingsvariabelen van een Umbrel-app, dan
+  werkt **Herstarten niet**: je moet de app **stoppen en daarna starten**.
+  Deze app heeft zelf geen omgevingsvariabelen; alles stel je in het dashboard
+  in en dat werkt meteen.
+
+## Hashrate meten per aantal threads
+
+Zet de miner in het dashboard eerst op **Stop**. Daarna op de Umbrel:
+
+```bash
+sudo docker exec -it cryptocode-zecnero-miner_miner_1 python3 -I /app/meet.py
+```
+
+Dat meet 1 tot en met 8 threads, elk ongeveer 3 minuten, met het algoritme
+van Zecnero (`rx/zecnero2`), op dezelfde laagste prioriteit en dezelfde kernen
+als het echte minen. Er wordt niets ingestuurd
+en er gaat geen verbinding naar buiten. Alleen een paar aantallen meten:
+
+```bash
+sudo docker exec -it cryptocode-zecnero-miner_miner_1 python3 -I /app/meet.py --threads 2,4,6
+```
+
+Meet met je andere apps gewoon aan: dan zie je wat er in de praktijk
+overblijft.
+
+## Wat getest is en wat niet
+
+Getest in de bouwstraat (GitHub Actions), bij elke wijziging:
+
+- de winstberekening met vaste getallen, de adrescontrole, pauzeren en
+  hervatten, de 15 minuten wachttijd, het bewaren van instellingen en
+  toestand, en het lezen van de bronnen met echte en kapotte antwoorden;
+- de containers: het dashboard antwoordt, de miner start niet zonder adres en
+  niet zonder Start, alles draait als gewone gebruiker met een alleen-lezen
+  bestandssysteem en zonder beheerrechten.
+
+**De miner mint nooit in de bouwstraat** (GitHub verbiedt dat). Daar wordt
+alleen het versienummer opgevraagd en een proefstart gedaan die stopt vóór het
+rekenen.
+
+Niet getest of niet te bewijzen:
+
+- of de code van de miner zelf te vertrouwen is;
+- de werkelijke hashrate, het stroomverbruik en het geheugengebruik op jouw
+  Umbrel (meet dat zelf met het commando hierboven);
+- of de pool, de explorer en NoirTrade hun gegevens in dezelfde vorm blijven
+  aanbieden. Verandert die vorm, dan toont de app "niet bruikbaar" en rekent
+  hij niet verder, in plaats van met verkeerde cijfers te rekenen.
+
+## Broncode en licentie van de miner
+
+Het image bevat `xmrig-zecnero`, een afsplitsing van XMRig onder de GPL
+versie 3, ongewijzigd gebouwd uit:
+https://gitlab.com/zecnero/xmrig-zecnero, commit
+`c0c92364c96a261e087752a66787feb4445cf0e1`. Hoe het gebouwd wordt staat in
+`zecnero-miner/Dockerfile`.

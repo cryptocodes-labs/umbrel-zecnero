@@ -1,0 +1,50 @@
+manifestVersion: 1
+id: cryptocode-zecnero-miner
+category: crypto
+name: Zecnero Miner
+version: "1.0.0"
+tagline: ZMR minen op de processor, ondergeschikt aan je nodes, met winstbewaker
+icon: https://raw.githubusercontent.com/cryptocodes-labs/umbrel-zecnero/master/cryptocode-zecnero-miner/icon.svg
+description: >-
+  Mint Zecnero (ZMR, algoritme rx/zecnero2) op de processor van je Umbrel en
+  blijft daarbij ondergeschikt aan de rest: laagste prioriteit, standaard 4
+  threads, een geheugengrens van 3 GB en de eerste 15 minuten na het opstarten
+  doet hij niets.
+
+
+  Na installatie staat de miner op GESTOPT. Hij begint pas als je een geldig
+  uitbetaaladres (nu1…) hebt ingevuld en op Start klikt.
+
+
+  Winstbewaker: elk uur een schatting van de opbrengst min de stroomkosten.
+  Staat die te lang onder nul (standaard 6 uur), dan pauzeert de miner en zie
+  je waarom. Alle bedragen zijn een schatting, geen belofte.
+
+
+  Eerlijk over de risico's: Zecnero is een nieuwe munt van één anonieme
+  ontwikkelaar, zonder onafhankelijke audit en met een dunne markt. De miner is
+  zelf uit de openbare broncode gebouwd (zonder dev fee) en draait afgeschermd:
+  niet als root, zonder beheerrechten, met een alleen-lezen bestandssysteem en
+  zonder toegang tot je andere apps. Dat beperkt de schade; het maakt de code
+  niet betrouwbaar.
+
+
+  De app vraagt nooit om een seed of private key en kan niets verkopen of
+  verhandelen.
+releaseNotes: >-
+  Eerste versie.
+developer: Cryptocodes
+website: https://cryptocodes.eu
+dependencies: []
+repo: https://github.com/cryptocodes-labs/umbrel-zecnero
+support: https://github.com/cryptocodes-labs/umbrel-zecnero/issues
+port: 3838
+# Niet in de Umbrel-back-up: de status van de miner is elke paar seconden anders.
+backupIgnore:
+  - data/status
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+submitter: Cryptocodes
+submission: ""

@@ -1,0 +1,16 @@
+# Alleen voor de containertest in de bouwstraat. Op de Umbrel bestaat dit
+# bestand niet: daar levert umbreld zelf de app_proxy.
+services:
+  app_proxy:
+    image: zecnero-miner-ci:test
+    command: ["true"]
+  web:
+    image: zecnero-miner-ci:test
+    ports:
+      - "127.0.0.1:3838:3838"
+  miner:
+    image: zecnero-miner-ci:test
+    # Docker weigert een grens boven het aantal kernen van de machine, en de
+    # testcomputer heeft er minder dan 8. De echte grens (cpus: 8) wordt
+    # bewaakt door tests/test_static.py.
+    cpus: ${CI_CPUS}

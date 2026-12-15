@@ -1,0 +1,5 @@
+# Alleen de Dockerfile en app/ horen in het image.
+tests
+ci
+**/__pycache__
+**/*.pyc

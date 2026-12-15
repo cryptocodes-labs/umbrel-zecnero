@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zecnero Miner</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="/static/icon.svg" alt="" width="44" height="44">
+    <div>
+      <h1>Zecnero Miner</h1>
+      <p class="sub">ZMR minen op de processor, ondergeschikt aan de rest van je Umbrel</p>
+    </div>
+  </header>
+
+  <section class="card status" aria-live="polite">
+    <div class="statusrow">
+      <div>
+        <div class="label">Status</div>
+        <div id="state" class="state">Laden…</div>
+        <p id="reason" class="reason"></p>
+      </div>
+      <div class="buttons">
+        <button id="btn-start" class="primary" type="button">Start</button>
+        <button id="btn-stop" type="button">Stop</button>
+      </div>
+    </div>
+    <p id="flash" class="flash" hidden></p>
+    <ul id="notes" class="notes"></ul>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Miner</h2>
+      <dl>
+        <dt>Hashrate 10 s</dt><dd id="hr10">–</dd>
+        <dt>Hashrate 60 s</dt><dd id="hr60">–</dd>
+        <dt>Hashrate 15 min</dt><dd id="hr15">–</dd>
+        <dt>Shares geaccepteerd</dt><dd id="sh-ok">–</dd>
+        <dt>Shares afgekeurd</dt><dd id="sh-bad">–</dd>
+        <dt>Threads</dt><dd id="threads">–</dd>
+        <dt>Pool</dt><dd id="pool">–</dd>
+        <dt>Miner</dt><dd id="minerver">–</dd>
+        <dt>CPU-temperatuur</dt><dd id="temp">–</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Opbrengst <span class="tag">schatting</span></h2>
+      <dl>
+        <dt>ZMR per dag <span class="tag">schatting</span></dt><dd id="zmr-day">–</dd>
+        <dt>Opbrengst per dag <span class="tag">schatting</span></dt><dd id="rev-day">–</dd>
+        <dt>Stroomkosten per dag <span class="tag">schatting</span></dt><dd id="pow-day">–</dd>
+        <dt>Netto per dag <span class="tag">schatting</span></dt><dd id="net-day">–</dd>
+        <dt>Gerekend met hashrate</dt><dd id="own-hs">–</dd>
+        <dt>Prijs ZMR</dt><dd id="price">–</dd>
+        <dt>Bod / vraag</dt><dd id="bidask">–</dd>
+        <dt>Volume 24 uur</dt><dd id="volume">–</dd>
+        <dt>Poolfee</dt><dd id="fee">–</dd>
+      </dl>
+      <p id="est-time" class="small"></p>
+    </section>
+
+    <section class="card">
+      <h2>Winstbewaker</h2>
+      <dl>
+        <dt>Toestand</dt><dd id="guard-state">–</dd>
+        <dt>Uren onder nul</dt><dd id="guard-neg">–</dd>
+        <dt>Pauzeert na</dt><dd id="guard-hours">–</dd>
+        <dt>Automatisch hervatten</dt><dd id="guard-auto">–</dd>
+        <dt>Laatste controle</dt><dd id="guard-last">–</dd>
+        <dt>Volgende controle</dt><dd id="guard-next">–</dd>
+      </dl>
+      <p id="guard-reason" class="small"></p>
+      <button id="btn-refresh" type="button">Nu controleren</button>
+    </section>
+
+    <section class="card">
+      <h2>Netwerk en pool</h2>
+      <dl>
+        <dt>Netwerk-hashrate</dt><dd id="net-hs">–</dd>
+        <dt>Werkelijke bloktijd</dt><dd id="blocktime">–</dd>
+        <dt>Blokhoogte</dt><dd id="height">–</dd>
+        <dt>Jouw aandeel</dt><dd id="share">–</dd>
+        <dt>Pool-saldo</dt><dd id="bal">–</dd>
+        <dt>Nog niet rijp</dt><dd id="immature">–</dd>
+        <dt>Onderweg</dt><dd id="inflight">–</dd>
+        <dt>Uitbetaald</dt><dd id="paid">–</dd>
+        <dt>Uitbetaling vanaf</dt><dd id="minpay">–</dd>
+      </dl>
+      <p id="net-source" class="small"></p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Instellingen</h2>
+    <p class="warn">Vul hier nooit een seed (reeks woorden) of een private key in. Deze app vraagt daar nooit om en heeft alleen je ontvangstadres nodig.</p>
+    <form id="settings" autocomplete="off">
+      <label>Uitbetaaladres (unified, begint met nu1)
+        <input name="address" type="text" spellcheck="false" autocapitalize="off" placeholder="nu1…">
+        <span class="err" data-err="address"></span>
+      </label>
+      <p class="small">Nu bewaard: <span id="addr-saved" class="mono">nog geen adres</span></p>
+      <div class="cols">
+        <label>Pool (host:poort)
+          <input name="pool" type="text" spellcheck="false" autocapitalize="off">
+          <span class="err" data-err="pool"></span>
+        </label>
+        <label class="check"><input name="pool_tls" type="checkbox"> TLS (versleutelde verbinding)
+          <span class="err" data-err="pool_tls"></span>
+        </label>
+      </div>
+      <label>Vingerafdruk van het poolcertificaat (SHA-256, leeg = niet controleren)
+        <input name="pool_fingerprint" type="text" spellcheck="false" autocapitalize="off">
+        <span class="err" data-err="pool_fingerprint"></span>
+      </label>
+      <div class="cols">
+        <label>Threads (1–8)
+          <input name="threads" type="number" min="1" max="8" step="1">
+          <span class="err" data-err="threads"></span>
+        </label>
+        <label>Extra vermogen (watt)
+          <input name="watts" type="text" inputmode="decimal">
+          <span class="err" data-err="watts"></span>
+        </label>
+        <label>Stroomprijs (€ per kWh)
+          <input name="kwh_eur" type="text" inputmode="decimal">
+          <span class="err" data-err="kwh_eur"></span>
+        </label>
+        <label>Koers EUR/USD
+          <input name="eur_usd" type="text" inputmode="decimal">
+          <span class="err" data-err="eur_usd"></span>
+        </label>
+      </div>
+      <div class="cols">
+        <label>Pauzeren na zoveel uur verlies
+          <input name="guard_hours" type="number" min="1" max="168" step="1">
+          <span class="err" data-err="guard_hours"></span>
+        </label>
+        <label class="check"><input name="auto_resume" type="checkbox"> Automatisch hervatten als het weer uit kan
+          <span class="err" data-err="auto_resume"></span>
+        </label>
+        <label>Handmatige prijs in $ (alleen als NoirTrade wegvalt; 0 = geen)
+          <input name="manual_price_usd" type="text" inputmode="decimal">
+          <span class="err" data-err="manual_price_usd"></span>
+        </label>
+      </div>
+      <label>ntfy-onderwerp voor meldingen (optioneel) <span id="ntfy-state" class="small"></span>
+        <input name="ntfy_topic" type="text" spellcheck="false" autocapitalize="off" placeholder="laat leeg om niets te wijzigen">
+        <span class="err" data-err="ntfy_topic"></span>
+      </label>
+      <label class="check"><input name="ntfy_clear" type="checkbox"> ntfy-meldingen uitzetten</label>
+      <p class="err" data-err="_"></p>
+      <button class="primary" type="submit">Bewaren</button>
+      <span id="save-msg" class="small"></span>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Eerlijk over de risico's</h2>
+    <ul class="plain">
+      <li><strong>Nieuwe munt.</strong> Zecnero bestaat pas kort. De koers en de moeilijkheid kunnen in dagen sterk veranderen, en de munt kan waardeloos worden.</li>
+      <li><strong>Eén ontwikkelaar.</strong> Het project is van één anonieme ontwikkelaar. Er is geen onafhankelijke controle (audit) van de code geweest.</li>
+      <li><strong>Dunne markt.</strong> Er wordt weinig gehandeld. Een prijs op het scherm betekent niet dat je voor die prijs kunt verkopen.</li>
+      <li><strong>De miner is code van een derde.</strong> Hij is hier zelf uit de broncode gebouwd en draait afgeschermd, zonder beheerrechten en zonder toegang tot je andere apps. Dat beperkt de schade, het maakt de code niet betrouwbaar.</li>
+      <li><strong>Alles hierboven is een schatting.</strong> Geen belofte en geen advies.</li>
+    </ul>
+    <p class="small">Processor en ingebouwde GPU delen samen 15 tot 25 watt. Draait Krakpot tegelijk op de GPU, dan gaan beide langzamer en klopt het ingevulde extra vermogen minder goed.</p>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Laatste regels van de miner</summary>
+      <pre id="log"></pre>
+    </details>
+    <p class="small" id="foot"></p>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

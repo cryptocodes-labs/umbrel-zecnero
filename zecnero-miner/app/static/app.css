@@ -1,0 +1,62 @@
+:root {
+  --bg: #f4f5f7; --card: #ffffff; --ink: #15181d; --muted: #5d6673; --line: #e2e5ea;
+  --accent: #0f7b6c; --accent-ink: #ffffff; --warn: #9a5b00; --bad: #b3261e; --good: #0f7b6c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101317; --card: #181c22; --ink: #eceff3; --muted: #9aa4b1; --line: #2a303a;
+    --accent: #3fc1ad; --accent-ink: #06231f; --warn: #f0b14a; --bad: #ff8a80; --good: #3fc1ad;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+h1 { font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 10px; }
+.sub { margin: 0; color: var(--muted); font-size: .95rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.grid .card { margin-bottom: 0; }
+.grid { margin-bottom: 14px; }
+.statusrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.label { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
+.state { font-size: 1.7rem; font-weight: 700; }
+.state.run { color: var(--good); }
+.state.wait { color: var(--warn); }
+.state.bad { color: var(--bad); }
+.reason { margin: 4px 0 0; color: var(--muted); max-width: 60ch; }
+.buttons { display: flex; gap: 8px; }
+button { font: inherit; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); cursor: pointer; min-height: 44px; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tag { display: inline-block; font-size: .7rem; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--warn); color: var(--warn); vertical-align: middle; text-transform: uppercase; letter-spacing: .03em; }
+.small { color: var(--muted); font-size: .88rem; margin: 10px 0 0; }
+.warn { color: var(--warn); font-weight: 600; margin-top: 0; }
+.neg { color: var(--bad); font-weight: 700; }
+.pos { color: var(--good); font-weight: 700; }
+.notes { margin: 10px 0 0; padding-left: 20px; color: var(--warn); }
+.notes:empty { display: none; }
+.flash { margin: 12px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); }
+.flash.bad { border-color: var(--bad); color: var(--bad); }
+form label { display: block; margin-bottom: 12px; color: var(--muted); font-size: .92rem; }
+form input[type=text], form input[type=number] { display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+form input[name=address], form input[name=pool_fingerprint] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; align-items: end; }
+label.check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; }
+label.check input { width: 20px; height: 20px; }
+.err { display: block; color: var(--bad); font-size: .88rem; min-height: 0; }
+ul.plain { margin: 0; padding-left: 20px; }
+ul.plain li { margin-bottom: 6px; }
+pre { margin: 10px 0 0; padding: 12px; background: var(--bg); border-radius: 10px; overflow-x: auto;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 360px; }
+summary { cursor: pointer; font-weight: 600; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; color: var(--ink); }

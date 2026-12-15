@@ -1,0 +1,72 @@
+version: "3.7"
+
+# Twee containers uit hetzelfde image:
+#   web    dashboard en winstbewaker. Praat met internet (explorer, pool, koers).
+#   miner  de bewaker met daaronder xmrig-zecnero: code van een derde, dus zo
+#          ver mogelijk afgeschermd.
+# Ze praten alleen via twee mapjes met elkaar: 'control' (web schrijft, miner
+# leest) en 'status' (miner schrijft, web leest). Geen docker-socket, geen
+# host-paden buiten de eigen app-data, geen gepubliceerde poorten.
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cryptocode-zecnero-miner_web_1
+      APP_PORT: 3838
+
+  web:
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.0
+    command: ["python3", "-I", "-u", "/app/server.py"]
+    restart: on-failure
+    stop_grace_period: 20s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    pids_limit: 64
+    mem_limit: 192m
+    memswap_limit: 192m
+    cpus: 0.5
+    ulimits:
+      core: 0
+    volumes:
+      - ${APP_DATA_DIR}/data/state:/state
+      - ${APP_DATA_DIR}/data/control:/control
+      - ${APP_DATA_DIR}/data/status:/status:ro
+
+  miner:
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.0.0
+    command: ["python3", "-I", "-u", "/app/minerd.py"]
+    restart: on-failure
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    pids_limit: 128
+    # Ondergeschikt aan de rest van de Umbrel:
+    # - cpu_shares 2 is het laagste gewicht dat Docker kent (standaard 1024):
+    #   zodra iets anders de processor wil, krijgt dat vrijwel alles.
+    # - cpus 8 is het harde plafond en hoort bij het maximum van de instelling
+    #   (8 threads). Het echte aantal regelt de bewaker: hij pint de miner vast
+    #   op precies zoveel processorkernen als jij instelt (standaard 4) en
+    #   start hem met nice 19 en SCHED_IDLE. Een compose-bestand kan een
+    #   instelling uit het dashboard niet volgen, vandaar deze twee lagen.
+    # - 3 GB geheugen, zonder swap erbij. RandomX gebruikt ruim 2 GB.
+    cpu_shares: 2
+    cpus: 8
+    mem_limit: 3g
+    memswap_limit: 3g
+    ulimits:
+      core: 0
+    volumes:
+      - ${APP_DATA_DIR}/data/control:/control:ro
+      - ${APP_DATA_DIR}/data/status:/status

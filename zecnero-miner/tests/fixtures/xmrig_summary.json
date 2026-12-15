@@ -1,0 +1,125 @@
+{
+ "id": "0123456789abcdef",
+ "worker_id": "umbrel",
+ "uptime": 1234,
+ "restricted": true,
+ "resources": {
+  "memory": {
+   "free": 9000000000,
+   "total": 15625125888,
+   "resident_set_memory": 2480000000
+  },
+  "load_average": [
+   4.1,
+   3.9,
+   3.2
+  ],
+  "hardware_concurrency": 12
+ },
+ "features": [
+  "api",
+  "asm",
+  "http",
+  "hwloc",
+  "tls",
+  "bench"
+ ],
+ "results": {
+  "diff_current": 300000,
+  "shares_good": 41,
+  "shares_total": 42,
+  "avg_time": 29,
+  "avg_time_ms": 29100,
+  "hashes_total": 12300000,
+  "best": [
+   9000000,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "algo": "rx/zecnero2",
+ "connection": {
+  "pool": "stratum.zecnero.org:3334",
+  "ip": "203.0.113.10",
+  "uptime": 1200,
+  "uptime_ms": 1200000,
+  "ping": 31,
+  "failures": 0,
+  "tls": "TLSv1.3",
+  "tls-fingerprint": "7b9008238d300004c54c1aa4652eaeca6a75263f0bbc0fb37216f329b5fbeb19",
+  "algo": "rx/zecnero2",
+  "diff": 300000,
+  "accepted": 41,
+  "rejected": 1,
+  "avg_time": 29,
+  "avg_time_ms": 29100,
+  "hashes_total": 12300000
+ },
+ "version": "6.26.0-zmr",
+ "kind": "miner",
+ "ua": "XMRig/6.26.0-zmr (Linux x86_64) libuv/1.50.0 gcc/14.2.0",
+ "cpu": {
+  "brand": "AMD Ryzen 5 7430U with Radeon Graphics",
+  "family": 25,
+  "model": 80,
+  "aes": true,
+  "avx2": true,
+  "x64": true,
+  "l2": 3145728,
+  "l3": 16777216,
+  "cores": 6,
+  "threads": 12,
+  "packages": 1,
+  "nodes": 1,
+  "backend": "hwloc/2.12.0",
+  "msr": "ryzen_19h",
+  "assembly": "ryzen"
+ },
+ "donate_level": 0,
+ "paused": false,
+ "algorithms": [
+  "rx/zecnero",
+  "rx/zecnero2"
+ ],
+ "hashrate": {
+  "total": [
+   2012.4,
+   1998.7,
+   2003.1
+  ],
+  "highest": 2101.9,
+  "threads": [
+   [
+    503.1,
+    499.6,
+    500.7
+   ],
+   [
+    503.1,
+    499.7,
+    500.8
+   ],
+   [
+    503.1,
+    499.7,
+    500.8
+   ],
+   [
+    503.1,
+    499.7,
+    500.8
+   ]
+  ]
+ },
+ "hugepages": [
+  0,
+  1168
+ ]
+}

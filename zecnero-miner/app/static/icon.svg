@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Zecnero Miner">
+  <rect width="256" height="256" rx="56" fill="#0e1a1c"/>
+  <rect x="64" y="64" width="128" height="128" rx="18" fill="#12302d" stroke="#3fc1ad" stroke-width="8"/>
+  <g stroke="#3fc1ad" stroke-width="8" stroke-linecap="round">
+    <path d="M96 40v24M128 40v24M160 40v24M96 192v24M128 192v24M160 192v24"/>
+    <path d="M40 96h24M40 128h24M40 160h24M192 96h24M192 128h24M192 160h24"/>
+  </g>
+  <path d="M100 100h56l-56 56h56" fill="none" stroke="#f2f6f5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

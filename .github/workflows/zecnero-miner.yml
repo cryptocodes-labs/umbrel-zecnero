@@ -1,0 +1,117 @@
+name: zecnero-miner
+
+# Volgorde:
+#   1. test       unit-tests (winstberekening, adres, winstbewaker, wachttijd,
+#                 bewaren, bronnen) met een nep-miner
+#   2. herkomst   de ondertekende release van de ontwikkelaar noemt dezelfde
+#                 commit als die wij bouwen
+#   3. container  image bouwen uit de broncode en de afscherming controleren
+#   4. image      pas als alles groen is, en alleen vanaf master: naar ghcr.io
+#
+# DE MINER MINT HIER NOOIT. GitHub verbiedt minen in Actions. We vragen alleen
+# de versie op en doen een proefstart met --dry-run (stopt vóór het rekenen en
+# maakt geen verbinding). De containertest drukt nergens op Start en faalt als
+# er toch een miner-proces draait.
+
+on:
+  push:
+    paths:
+      - "zecnero-miner/**"
+      - "cryptocode-zecnero-miner/**"
+      - ".github/workflows/zecnero-miner.yml"
+  pull_request:
+    paths:
+      - "zecnero-miner/**"
+      - "cryptocode-zecnero-miner/**"
+      - ".github/workflows/zecnero-miner.yml"
+  workflow_dispatch:
+
+# Standaard alleen lezen. Alleen de job 'image' mag naar het register schrijven.
+permissions:
+  contents: read
+
+concurrency:
+  group: zecnero-miner-${{ github.ref }}
+  # Een tak mag een oudere run afbreken; een release vanaf master nooit.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Unit-tests (alleen de standaardbibliotheek van Python, nep-miner)
+        run: python3 -W error::ResourceWarning -m unittest discover -s zecnero-miner/tests -v
+
+  herkomst:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Handtekening en commit van de officiële release
+        run: bash zecnero-miner/ci/herkomst.sh zecnero-miner/Dockerfile
+
+  container:
+    needs: [test, herkomst]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Image bouwen uit de broncode (vraagt alleen --version op)
+        run: docker build --platform linux/amd64 -t zecnero-miner-ci:test zecnero-miner
+      - name: Afscherming en gedrag van de containers (start de miner nooit)
+        run: python3 zecnero-miner/ci/containertest.py "$GITHUB_WORKSPACE"
+
+  image:
+    needs: [container]
+    # Een image alleen vanaf master: een tak of PR test alleen.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Versie uit het manifest
+        id: v
+        run: echo "version=$(grep '^version:' cryptocode-zecnero-miner/umbrel-app.yml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Een uitgebrachte versie wordt nooit overschreven. Zo blijft een image dat
+      # in docker-compose.yml op digest is vastgezet altijd hetzelfde.
+      - name: Bestaat deze versie al?
+        id: exists
+        run: |
+          if docker manifest inspect "ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "Versie ${{ steps.v.outputs.version }} bestaat al; niet opnieuw bouwen."
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: push
+        if: steps.exists.outputs.yes != 'true'
+        with:
+          context: zecnero-miner
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}
+      - name: Vingerafdruk van het image (voor docker-compose.yml)
+        if: steps.exists.outputs.yes != 'true'
+        run: |
+          echo "Zet dit achter de versie in cryptocode-zecnero-miner/docker-compose.yml (twee keer):"
+          echo "ghcr.io/${{ github.repository_owner }}/cryptocode-zecnero-miner:${{ steps.v.outputs.version }}@${{ steps.push.outputs.digest }}"
