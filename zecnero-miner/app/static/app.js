@@ -76,9 +76,9 @@ function clock(ts) {
 function ago(ts, now) {
   if (!isNum(ts) || ts <= 0 || !isNum(now)) return "–";
   const s = Math.max(0, now - ts);
-  if (s < 90) return Math.round(s) + " s geleden";
-  if (s < 5400) return Math.round(s / 60) + " min geleden";
-  return num(s / 3600, 1) + " uur geleden";
+  if (s < 90) return Math.round(s) + "\u00a0s geleden";
+  if (s < 5400) return Math.round(s / 60) + "\u00a0min geleden";
+  return num(s / 3600, 1) + "\u00a0uur geleden";
 }
 function set(id, text, cls) {
   const el = $(id);
@@ -364,6 +364,7 @@ function render(d) {
   else set("via", solo ? "via de pool (reserve)" : "via de pool", "via");
   renderThreads(d, m);
   renderTemp(d);
+  renderDevices(d);
 
   // Details van de miner
   set("hr10", hs(hr[0])); set("hr60", hs(hr[1])); set("hr15", hs(hr[2]));
@@ -445,6 +446,104 @@ function render(d) {
   set("log", d.miner && d.miner.log ? d.miner.log.join("\n") : "");
   set("foot", "Zecnero Miner " + d.app_version + ", bijgewerkt " + when(d.now));
   renderCharts();
+}
+
+// ---------------------------------------------------------- apparaten
+// Deze Umbrel (eigen meting) en de andere apparaten op hetzelfde adres, zoals
+// de pool ze ziet. De namen komen van buiten: alleen als tekst op het scherm.
+function deviceRow(color, name, chip, sub, value, off) {
+  const li = document.createElement("li");
+  if (off) li.className = "off";
+  const swatch = document.createElement("span");
+  swatch.className = "swatch" + (color ? " " + color : "");
+  const main = document.createElement("div");
+  const title = document.createElement("p");
+  title.className = "dev-name";
+  const label = document.createElement("span");
+  label.textContent = name;
+  title.appendChild(label);
+  if (chip) {
+    const c = document.createElement("span");
+    c.className = "chip " + chip[1];
+    c.textContent = chip[0];
+    title.appendChild(c);
+  }
+  const line = document.createElement("p");
+  line.className = "dev-sub";
+  line.textContent = sub;
+  main.append(title, line);
+  const hsEl = document.createElement("p");
+  hsEl.className = "dev-hs";
+  hsEl.textContent = value;
+  li.append(swatch, main, hsEl);
+  return li;
+}
+
+function renderDevices(d) {
+  const v = d.devices;
+  $("devices").hidden = !v;
+  if (!v) return;
+  const list = $("dev-list");
+  const bar = $("dev-bar");
+  list.replaceChildren();
+  bar.replaceChildren();
+  const parts = [];
+
+  // Deze Umbrel: altijd bovenaan, met de eigen meting.
+  const me = v.this || {};
+  const meHs = me.running && isNum(me.hashrate) && me.hashrate > 0 ? me.hashrate : null;
+  const mode = me.via === "solo" ? ["Solo", "solo"] : me.via === "pool" ? ["Pool", "pool"] : null;
+  list.appendChild(deviceRow(me.running ? "c0" : "", "Deze Umbrel", me.running ? mode : null,
+    me.running ? "gemeten op de Umbrel zelf" : "mint nu niet", meHs !== null ? hs(meHs) : "–", !me.running));
+  if (meHs !== null) parts.push([meHs, "c0"]);
+
+  // De andere apparaten, zoals de pool ze ziet.
+  let active = me.running ? 1 : 0;
+  let colors = 0;
+  for (const w of v.others || []) {
+    const h1 = isNum(w.hashrate_1h) && w.hashrate_1h > 0 ? w.hashrate_1h : null;
+    const h = h1 !== null ? h1 : (isNum(w.hashrate) && w.hashrate > 0 ? w.hashrate : null);
+    if (!w.active) {
+      const sub = !v.fresh ? "geen recente cijfers van de pool" :
+        isNum(w.last_share) ? "mint niet, laatste share " + ago(w.last_share, d.now) : "mint niet";
+      list.appendChild(deviceRow("", w.name, null, sub, "–", true));
+      continue;
+    }
+    active++;
+    const color = "c" + (1 + (colors++ % 3));
+    let sub = h === null ? "verbonden met de pool, nog geen share" :
+      h1 !== null ? "gemiddeld over 1 uur, volgens de pool" : "net begonnen, schatting van de pool";
+    if (isNum(w.last_share)) sub += "; laatste share " + ago(w.last_share, d.now);
+    list.appendChild(deviceRow(color, w.name, ["Pool", "pool"], sub, h !== null ? hs(h) : "–", false));
+    if (h !== null) parts.push([h, color]);
+  }
+
+  // Samen, en wie hoeveel bijdraagt.
+  set("dev-total", isNum(v.total_hs) ? hs(v.total_hs) : "–");
+  set("dev-count", active === 0 ? "er mint nu geen apparaat" : active === 1 ? "van 1 apparaat" :
+    "samen, van " + active + " apparaten");
+  for (const [h, color] of parts) {
+    const seg = document.createElement("span");
+    seg.className = color;
+    seg.style.flexGrow = String(h);
+    bar.appendChild(seg);
+  }
+
+  let note;
+  if (!v.available) {
+    note = !d.settings.address ? "Vul je uitbetaaladres in; dan zie je hier ook je andere apparaten die op dat adres minen." :
+      "Andere apparaten zijn alleen te zien bij de pool van Zecnero (pool.zecnero.org).";
+  } else if (!isNum(v.ts)) {
+    note = v.error || "De app vraagt de pool zo welke apparaten nog meer op je adres minen.";
+  } else {
+    note = v.error ? v.error + " " : "";
+    if (!v.fresh) note += "De cijfers van de pool zijn van " + ago(v.ts, d.now) + ".";
+    else if (!(v.others || []).length) note += "De pool ziet geen ander apparaat op je adres. Mint je ook op een ander " +
+      "apparaat, met hetzelfde adres en een eigen naam, dan zie je het hier binnen 5 minuten.";
+    else note += "Andere apparaten zie je via de pool (bijgewerkt " + ago(v.ts, d.now) + "). Het saldo hoort bij " +
+      "je adres: de pool splitst het niet uit per apparaat.";
+  }
+  set("dev-note", note);
 }
 
 function gate(id, state, text) {

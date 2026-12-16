@@ -6,6 +6,7 @@
   --teal: #3fc1ad; --teal-ink: #062421; --teal-soft: rgba(63, 193, 173, .14);
   --gold: #e8b44c; --gold-soft: rgba(232, 180, 76, .14);
   --amber: #f2a14e; --coral: #ff7d6e; --coral-soft: rgba(255, 125, 110, .12);
+  --dev-1: #7ab8f0; --dev-2: #b7a2f2; --dev-3: #f2a9c4;
   --radius: 16px; --radius-lg: 22px;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -17,6 +18,7 @@
     --teal: #0b7d6e; --teal-ink: #ffffff; --teal-soft: rgba(11, 125, 110, .12);
     --gold: #9a6700; --gold-soft: rgba(154, 103, 0, .12);
     --amber: #a35400; --coral: #b3261e; --coral-soft: rgba(179, 38, 30, .08);
+    --dev-1: #1f6fa8; --dev-2: #6a4fc2; --dev-3: #a8406a;
     color-scheme: light;
   }
 }
@@ -189,6 +191,31 @@ dd.bad { color: var(--coral); font-weight: 700; }
 .chip.ingediend { color: var(--amber); }
 .chip.weg { background: var(--coral-soft); color: var(--coral); }
 
+/* -------------------------------------------------------- apparaten */
+/* Elk apparaat houdt één kleur: in de balk en in het blokje voor de naam. */
+.devices { margin-top: 14px; }
+.dev-total { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.dev-total .mid { font-size: 1.75rem; letter-spacing: -.02em; }
+.dev-bar { display: flex; gap: 3px; height: 10px; margin-top: 12px; border-radius: 5px; background: var(--line);
+  overflow: hidden; }
+.dev-bar span { display: block; height: 100%; min-width: 4px; flex: 1 1 0; }
+.dev-list { list-style: none; margin: 14px 0 0; padding: 0; }
+.dev-list li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
+  padding: 11px 0; border-bottom: 1px solid var(--line-soft); }
+.dev-list li:last-child { border-bottom: 0; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; margin-top: 6px; background: var(--line); }
+.devices .c0 { background: var(--teal); }
+.devices .c1 { background: var(--dev-1); }
+.devices .c2 { background: var(--dev-2); }
+.devices .c3 { background: var(--dev-3); }
+.dev-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 650; overflow-wrap: anywhere; }
+.dev-sub { color: var(--muted); font-size: .8125rem; margin-top: 2px; }
+.dev-hs { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.dev-list li.off .dev-name, .dev-list li.off .dev-hs { color: var(--muted); }
+.chip.solo { background: var(--gold); color: #241a00; }
+.chip.pool { background: var(--teal-soft); color: var(--teal); }
+.dev-note { margin-top: 6px; }
+
 /* ------------------------------------------------------- instellingen */
 form label { display: block; margin-bottom: 14px; color: var(--muted); font-size: .9375rem; }
 form input[type=text], form input[type=number] { display: block; width: 100%; margin-top: 5px; padding: 11px 12px;
@@ -240,6 +267,9 @@ pre { margin: 10px 0 0; padding: 12px; background: var(--surface); border-radius
   .buttons button { flex: 0 0 160px; }
   .layout { grid-template-columns: 1fr 1fr; column-gap: 28px; }
   .layout .panel { align-self: start; }
+  .devices { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); column-gap: 32px; align-items: start; }
+  .dev-head { grid-row: 1 / span 2; }
+  .dev-list { margin-top: 0; }
 }
 @media (max-width: 380px) {
   .rig .big { font-size: 2.75rem; }

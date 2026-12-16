@@ -232,6 +232,55 @@ def parse_pool_miner(obj):
         out[key] = v if v is not None and v >= 0 else None
     workers = m.get("workers")
     out["workers"] = len(workers) if isinstance(workers, list) else None
+    # De apparaten zijn een bijzaak: klopt die lijst niet, dan blijft het saldo bruikbaar.
+    out["worker_list"] = parse_pool_workers(workers, d.get("connected"), m.get("address"))
+    return out
+
+
+# De naam van een apparaat kiest de miner zelf, en iedereen kan op jouw adres
+# minen onder elke naam. Daarom: alleen deze tekens, kort, en een vast maximum.
+WORKER_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
+MAX_WORKERS = 20
+
+
+def parse_pool_workers(workers, connected=None, address=None):
+    """miner.workers en connected uit /api/miner/<adres>: per apparaat de
+    hashrate volgens de pool en de tijd van de laatste share. Een apparaat dat
+    verbonden is maar nog geen share heeft, komt er zonder cijfers bij."""
+    out, by_name = [], {}
+    for w in workers if isinstance(workers, list) else []:
+        if len(out) >= MAX_WORKERS:
+            break
+        if not isinstance(w, dict):
+            continue
+        name = w.get("name")
+        if not isinstance(name, str) or not WORKER_NAME_RE.fullmatch(name) or name in by_name:
+            continue
+        row = {"name": name, "connected": False}
+        for key in ("hashrate", "hashrate_1h"):
+            v = _num(w.get(key))
+            row[key] = v if v is not None and 0 <= v < 1e15 else None
+        last = _num(w.get("last_share"))
+        row["last_share"] = last if last is not None and 0 < last < 1e11 else None
+        n = _num(w.get("shares_1h"))
+        row["shares_1h"] = int(n) if n is not None and 0 <= n < 1e9 else None
+        out.append(row)
+        by_name[name] = row
+    for c in connected if isinstance(connected, list) else []:
+        if not isinstance(c, dict):
+            continue
+        name = c.get("worker")
+        if not isinstance(name, str) or not WORKER_NAME_RE.fullmatch(name):
+            continue
+        if isinstance(address, str) and isinstance(c.get("address"), str) and c["address"] != address:
+            continue                            # hoort bij een ander adres
+        if name in by_name:
+            by_name[name]["connected"] = True
+        elif len(out) < MAX_WORKERS:
+            row = {"name": name, "connected": True, "hashrate": None, "hashrate_1h": None,
+                   "last_share": None, "shares_1h": None}
+            out.append(row)
+            by_name[name] = row
     return out
 
 

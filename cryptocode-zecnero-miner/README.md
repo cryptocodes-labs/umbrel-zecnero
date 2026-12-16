@@ -45,6 +45,16 @@ niets verkopen of verhandelen. Je vult alleen een ontvangstadres in.
   pogingen (hashes) één blok nu gemiddeld kost, met een grafiek van de
   afgelopen week. Je beste share staat ernaast: komt een share boven de
   moeilijkheid uit, dan is het een blok.
+- **Jouw apparaten**: mint je ook op een ander apparaat naar hetzelfde adres
+  via de pool (bijvoorbeeld een Mac, met een eigen naam), dan zie je dat
+  apparaat naast je Umbrel, met wat alles samen haalt. Deze Umbrel komt uit de
+  eigen meting, ook in de solo-stand. De andere apparaten komen van
+  pool.zecnero.org: de app vraagt daar elke 5 minuten welke apparaten op je
+  adres minen. Je ziet de hashrate volgens de pool (gemiddeld over 1 uur) en
+  wanneer de laatste share binnenkwam. Het saldo bij de pool hoort bij je
+  adres, niet bij één apparaat. Apparaatnamen komen van buiten en worden
+  streng gecontroleerd: alleen letters, cijfers, punt, streep en liggend
+  streepje, hooguit 32 tekens en hooguit 20 apparaten.
 
 ### Threads en de processorgrens
 

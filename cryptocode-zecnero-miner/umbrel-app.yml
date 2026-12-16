@@ -2,7 +2,7 @@ manifestVersion: 1
 id: cryptocode-zecnero-miner
 category: crypto
 name: Zecnero Miner
-version: "1.2.0"
+version: "1.3.0"
 tagline: ZMR minen op de processor, ondergeschikt aan je nodes, met winstbewaker
 icon: https://raw.githubusercontent.com/cryptocodes-labs/umbrel-zecnero/master/cryptocode-zecnero-miner/icon.svg
 description: >-
@@ -42,13 +42,15 @@ description: >-
   De app vraagt nooit om een seed of private key en kan niets verkopen of
   verhandelen.
 releaseNotes: >-
-  Nieuw uiterlijk en de moeilijkheid van het netwerk. Bovenaan zie je je
-  hashrate met een grafiek van de laatste 24 uur, per kern welke threads
-  minen en een temperatuurbalk. De moeilijkheid staat er nu bij: hoeveel
-  pogingen één blok kost, met een grafiek van de afgelopen week en de
-  verandering in 24 uur. In de solo-stand rekent de kans op een blok meteen
-  met die moeilijkheid, en een lijst laat zien of de node klaar is om solo te
-  minen. Er is niets veranderd aan de miner, de node of de afscherming.
+  Nieuw: het vak Jouw apparaten. Mint je ook op een ander apparaat naar
+  hetzelfde adres via de pool, zoals een Mac, dan zie je dat apparaat nu naast
+  je Umbrel: de hashrate volgens de pool, of het op dit moment mint en wanneer
+  de laatste share binnenkwam. Erboven staat wat alles samen haalt. Je Umbrel
+  zelf komt uit de eigen meting, ook in de solo-stand. De app vraagt dit elke
+  5 minuten aan pool.zecnero.org. Bij het bijwerken starten de containers
+  opnieuw: de miner begint meteen weer, en in de solo-stand mint hij via de
+  pool tot je eigen node weer klaar is. Er is niets veranderd aan de miner, de
+  node of de afscherming.
 developer: Cryptocodes
 website: https://cryptocodes.eu
 dependencies: []

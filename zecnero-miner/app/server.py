@@ -37,7 +37,7 @@ import settings as cfg
 import sources
 from util import is_num, read_json, write_json
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 PORT = 3838
 STATE_DIR = "/state"
 CONTROL_DIR = "/control"
@@ -51,6 +51,12 @@ NETWORK_EVERY_S = 600
 DIFF_HISTORY_EVERY_S = 3600
 NETWORK_RETRY_S = 180
 FIRST_NETWORK_AFTER_S = 5
+# Apparaten op hetzelfde adres (zoals een Mac), zoals de pool ze ziet.
+DEVICES_EVERY_S = 300
+DEVICES_RETRY_S = 180
+FIRST_DEVICES_AFTER_S = 15
+DEVICE_ACTIVE_S = 600           # een share in de laatste 10 minuten: het apparaat mint
+DEVICES_STALE_S = 1800          # gegevens van de pool ouder dan een half uur: niet meer actueel
 OBSERVE_EVERY_S = 5
 HEAT_EVERY_S = 5
 STATUS_STALE_S = 30
@@ -281,6 +287,9 @@ class App:
         self.diff_history = []
         self.next_diff_history = 0.0
         self.next_network = self.clock() + FIRST_NETWORK_AFTER_S
+        self.pool_devices = None
+        self.devices_error = ""
+        self.next_devices = self.clock() + FIRST_DEVICES_AFTER_S
         self.cpus, self.cores = cpu_layout()
         with self.lock:
             if self.armed and not self.settings["address"]:
@@ -348,6 +357,8 @@ class App:
                 cfg.save(self.settings_path, new)
             except OSError as e:
                 return False, {"_": f"Bewaren mislukt ({type(e).__name__})."}
+            if (new["address"], new["pool"]) != (self.settings["address"], self.settings["pool"]):
+                self.next_devices = self.clock()        # meteen de apparaten bij het nieuwe adres
             self.settings = new
             if not new["address"] and self.armed:
                 self.armed = False
@@ -464,6 +475,70 @@ class App:
         if due:
             self.diff_history_tick(now)
         return True
+
+    # ---------------------------------------------------------- apparaten
+    def devices_tick(self):
+        """Vraag de pool welke apparaten op het eigen adres minen, zoals een Mac.
+        Alleen bij de officiële pool en met een ingevuld adres."""
+        now = self.clock()
+        with self.lock:
+            s = dict(self.settings)
+            self.next_devices = now + DEVICES_EVERY_S
+        if not (cfg.uses_official_pool(s) and s["address"]):
+            with self.lock:
+                self.pool_devices, self.devices_error = None, ""
+            return False
+        try:
+            account = self.net.pool_miner(s["address"])
+        except sources.SourceError as e:
+            with self.lock:
+                if e.status in (400, 404):
+                    self.devices_error = "De pool kent dit adres nog niet: er is nog niets op gemined."
+                else:
+                    self.devices_error = f"De pool gaf geen antwoord over je apparaten ({e})."
+                self.next_devices = now + DEVICES_RETRY_S
+            return False
+        rows = account.get("worker_list") if isinstance(account, dict) else None
+        with self.lock:
+            self.pool_devices = {"ts": now, "address": s["address"],
+                                 "workers": rows if isinstance(rows, list) else []}
+            self.devices_error = ""
+        return True
+
+    def devices_view(self, now, s, st, stale, shown):
+        """Het vak 'Jouw apparaten'. Deze Umbrel komt uit de eigen meting, nooit
+        uit de pool: in de solo-stand kent de pool hem niet (of met oude cijfers).
+        'shown' is de toestand bovenaan het dashboard; het vak zegt hetzelfde.
+        Onder self.lock."""
+        running = bool(shown == "DRAAIT" and st and not stale and st["state"] == "DRAAIT")
+        hs = sources.best_hashrate(st["miner"]) if running else None
+        via = ""
+        if running:
+            pool = (st["miner"] or {}).get("pool") or ""
+            via = "solo" if pool.startswith(control.SOLO_BRIDGE_HOST) else "pool"
+        pd = self.pool_devices
+        if pd and pd["address"] != s["address"]:
+            pd = None                               # hoort bij een vorig adres
+        fresh = bool(pd and now - pd["ts"] <= DEVICES_STALE_S)
+        others = []
+        for w in (pd["workers"] if pd else []):
+            if w["name"] == control.WORKER_NAME:
+                continue                            # deze Umbrel: staat er al, met de eigen meting
+            last = w["last_share"]
+            active = fresh and ((last is not None and pd["ts"] - last <= DEVICE_ACTIVE_S)
+                                or (last is None and w["connected"]))
+            others.append({**w, "active": bool(active)})
+        others.sort(key=lambda w: (not w["active"], -(w["hashrate_1h"] or w["hashrate"] or 0), w["name"]))
+        total = (hs or 0.0) + sum((w["hashrate_1h"] or w["hashrate"] or 0.0) for w in others if w["active"])
+        return {
+            "available": bool(cfg.uses_official_pool(s) and s["address"]),
+            "this": {"name": control.WORKER_NAME, "running": running, "hashrate": hs, "via": via},
+            "others": others,
+            "total_hs": total if total > 0 else None,
+            "ts": pd["ts"] if pd else None,
+            "fresh": fresh,
+            "error": self.devices_error,
+        }
 
     # -------------------------------------------------- warmtebeveiliging
     def heat_tick(self):
@@ -603,7 +678,9 @@ class App:
                     "pool": pool_stats, "notes": notes,
                     "solo": solo, "solo_active": solo_now,
                 }
-                self.pool_account = account
+                # De lijst met apparaten komt uit de eigen stap (elke 5 minuten), niet van hier.
+                self.pool_account = ({k: v for k, v in account.items() if k != "worker_list"}
+                                     if account else None)
                 self.next_check = now + CHECK_EVERY_S
                 self.save_state()
                 topic = s["ntfy_topic"]
@@ -639,6 +716,8 @@ class App:
                 self.observe()
                 if self.clock() >= self.next_network:
                     self.network_tick()
+                if self.clock() >= self.next_devices:
+                    self.devices_tick()
                 if self.clock() >= self.next_check:
                     self.next_check = self.clock() + CHECK_EVERY_S
                     self._safe_check()
@@ -723,6 +802,7 @@ class App:
                 "network_error": self.network_error,
                 "solo_live": solo_live,
                 "pool_account": self.pool_account,
+                "devices": self.devices_view(now, s, st, stale, shown),
                 "last_hs": self.last_hs, "last_hs_ts": self.last_hs_ts,
                 "best_share": self.best_share, "best_share_ts": self.best_share_ts,
                 "cpu_temp_c": temp,

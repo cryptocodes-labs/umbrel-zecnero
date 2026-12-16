@@ -162,6 +162,53 @@ class Pool(unittest.TestCase):
         self.assertEqual(a["in_flight_zmr"], 0.0)
         self.assertEqual(a["workers"], 2)
 
+    def test_apparaten_uit_het_echte_antwoord(self):
+        a = sources.parse_pool_miner(helpers.fixture("pool_miner.json"))
+        self.assertEqual([w["name"] for w in a["worker_list"]], ["rig01", "rig02"])
+        rig = a["worker_list"][0]
+        self.assertEqual(rig["hashrate"], 15142.0)
+        self.assertEqual(rig["hashrate_1h"], 12752.0)
+        self.assertEqual(rig["last_share"], 1797299410.0)
+        self.assertEqual(rig["shares_1h"], 123)
+        self.assertIs(rig["connected"], True)             # staat ook in 'connected'
+
+    def test_apparaatnamen_van_buiten_streng_gecontroleerd(self):
+        bad = ["", "a" * 33, "<img src=x onerror=alert(1)>", "mac pro", "mäc", "x\n", "../x/y", None, 5, ["mac"]]
+        workers = [{"name": n, "hashrate": 1, "hashrate_1h": 1, "last_share": 1} for n in bad]
+        workers.append({"name": "mac", "hashrate": float("nan"), "hashrate_1h": -5, "last_share": "veel",
+                        "shares_1h": 1e12})
+        workers.append({"name": "mac", "hashrate": 99})        # dubbel: de eerste telt
+        workers.append("geen apparaat")
+        out = sources.parse_pool_workers(workers)
+        self.assertEqual(out, [{"name": "mac", "connected": False, "hashrate": None, "hashrate_1h": None,
+                                "last_share": None, "shares_1h": None}])
+        self.assertEqual(sources.parse_pool_workers([{"name": "a" * 32}])[0]["name"], "a" * 32)
+        self.assertEqual(sources.parse_pool_workers([{"name": "Mac_2.thuis-1"}])[0]["name"], "Mac_2.thuis-1")
+
+    def test_hooguit_twintig_apparaten(self):
+        workers = [{"name": f"rig{i}", "hashrate_1h": i} for i in range(100)]
+        connected = [{"worker": f"extra{i}"} for i in range(100)]
+        self.assertEqual(len(sources.parse_pool_workers(workers, connected)), sources.MAX_WORKERS)
+        self.assertEqual(len(sources.parse_pool_workers([], connected)), sources.MAX_WORKERS)
+
+    def test_verbonden_zonder_share_en_ander_adres(self):
+        connected = [{"worker": "mac", "address": "nu1a"}, {"worker": "vreemd", "address": "nu1b"},
+                     {"worker": "<b>"}, "x", {"worker": 7}]
+        out = sources.parse_pool_workers(None, connected, "nu1a")
+        self.assertEqual([w["name"] for w in out], ["mac"])
+        self.assertIs(out[0]["connected"], True)
+        self.assertIsNone(out[0]["hashrate_1h"])
+        self.assertIsNone(out[0]["last_share"])
+
+    def test_kapotte_apparatenlijst_laat_het_saldo_heel(self):
+        for workers, connected in (("kapot", {"x": 1}), ([None, 3, []], None), ({"name": "mac"}, "mac")):
+            with self.subTest(workers=workers):
+                d = helpers.fixture("pool_miner.json")
+                d["miner"]["workers"], d["connected"] = workers, connected
+                a = sources.parse_pool_miner(d)
+                self.assertEqual(a["worker_list"], [])
+                self.assertAlmostEqual(a["balance_zmr"], 0.49464457)
+
     def test_kapot_saldo(self):
         for junk in JUNK + [{"miner": None}, {"miner": {"balance": "veel"}},
                             {"miner": {"balance": -5, "immature": 0, "paid": 0, "in_flight": 0}},

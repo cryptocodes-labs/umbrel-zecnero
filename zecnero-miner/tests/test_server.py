@@ -30,6 +30,7 @@ class FakeNet:
         self.fail = set()
         self.status = None
         self.calls = []
+        self.workers = []                   # wat de pool over de apparaten op het adres zegt
 
     def _maybe_fail(self, name):
         self.calls.append(name)
@@ -58,7 +59,8 @@ class FakeNet:
     def pool_miner(self, address):
         self._maybe_fail("pool_miner")
         return {"balance_zmr": 0.25, "immature_zmr": 0.1, "paid_zmr": 1.5, "in_flight_zmr": 0.0,
-                "hashrate": 2000.0, "workers": 1}
+                "hashrate": 2000.0, "workers": len(self.workers),
+                "worker_list": [dict(w) for w in self.workers]}
 
     def price(self):
         self._maybe_fail("price")
@@ -677,6 +679,166 @@ class Moeilijkheid(Basis):
         # In de pool-stand geen solo-kans.
         a.update_settings({"mode": "pool"})
         self.assertIsNone(a.status()["solo_live"])
+
+
+def worker(name, h1=None, last=None, connected=True, hs=None):
+    return {"name": name, "connected": connected, "hashrate": hs if hs is not None else h1,
+            "hashrate_1h": h1, "last_share": last, "shares_1h": 10 if last else None}
+
+
+class Apparaten(Basis):
+    """Het vak 'Jouw apparaten': deze Umbrel uit de eigen meting, de rest van de pool."""
+
+    def mac(self, **over):
+        w = worker("mac", 2400.0, self.clock() - 40)
+        w.update(over)
+        return w
+
+    def test_mac_naast_de_umbrel_in_de_pool_stand(self):
+        a = self.started()
+        self.miner_reports(3250.0)
+        # De pool kent ook 'umbrel' zelf (pool-stand): die mag er niet dubbel in.
+        self.net.workers = [worker(control.WORKER_NAME, 3100.0, self.clock() - 20), self.mac()]
+        self.assertTrue(a.devices_tick())
+        v = a.status()["devices"]
+        self.assertTrue(v["available"])
+        self.assertEqual(v["this"], {"name": "umbrel", "running": True, "hashrate": 3250.0, "via": "pool"})
+        self.assertEqual([w["name"] for w in v["others"]], ["mac"])
+        self.assertIs(v["others"][0]["active"], True)
+        self.assertEqual(v["total_hs"], 3250.0 + 2400.0)
+        self.assertEqual(v["ts"], self.clock())
+        self.assertIs(v["fresh"], True)
+        self.assertEqual(v["error"], "")
+        # De lijst staat niet ook nog in het poolsaldo van de uurcontrole.
+        a.run_check()
+        self.assertNotIn("worker_list", a.status()["pool_account"])
+
+    def test_solo_umbrel_uit_de_eigen_meting_ook_als_de_pool_nul_zegt(self):
+        self.addr = helpers.orchard_address()
+        a = self.app()
+        self.assertTrue(a.update_settings({"address": self.addr, "mode": "solo"})[0])
+        a.start()
+        self.node_reports("KLAAR")
+        self.miner_reports(3250.0, pool=control.SOLO_BRIDGE)
+        # In de solo-stand ziet de pool de Umbrel niet meer: oude cijfers, hashrate 0.
+        self.net.workers = [worker(control.WORKER_NAME, 156.0, self.clock() - 1800, connected=False, hs=0.0),
+                            self.mac()]
+        a.devices_tick()
+        v = a.status()["devices"]
+        self.assertEqual(v["this"]["hashrate"], 3250.0)
+        self.assertEqual(v["this"]["via"], "solo")
+        self.assertEqual([w["name"] for w in v["others"]], ["mac"])
+        self.assertEqual(v["total_hs"], 3250.0 + 2400.0)
+
+    def test_stilstaand_apparaat_telt_niet_mee(self):
+        a = self.started()
+        self.miner_reports(1000.0)
+        self.net.workers = [self.mac(last_share=self.clock() - 3 * H, connected=False),
+                            worker("laptop", 800.0, self.clock() - 30)]
+        a.devices_tick()
+        v = a.status()["devices"]
+        # Wie mint komt eerst; de rest erachter, niet in het totaal.
+        self.assertEqual([(w["name"], w["active"]) for w in v["others"]], [("laptop", True), ("mac", False)])
+        self.assertEqual(v["total_hs"], 1000.0 + 800.0)
+
+    def test_net_verbonden_zonder_share_telt_als_actief(self):
+        a = self.started()
+        self.net.workers = [worker("mac", None, None, connected=True)]
+        a.devices_tick()
+        v = a.status()["devices"]
+        self.assertIs(v["others"][0]["active"], True)
+        self.assertIsNone(v["total_hs"])                 # de Umbrel meldt nog niets, de Mac nog geen cijfers
+
+    def test_umbrel_gestopt_mac_mint_door(self):
+        a = self.app()
+        self.assertTrue(a.update_settings({"address": self.addr})[0])
+        self.miner_reports(0.0, state="GESTOPT")
+        self.net.workers = [self.mac()]
+        a.devices_tick()
+        v = a.status()["devices"]
+        self.assertEqual(v["this"], {"name": "umbrel", "running": False, "hashrate": None, "via": ""})
+        self.assertEqual(v["total_hs"], 2400.0)
+
+    def test_gepauzeerde_umbrel_telt_niet_mee(self):
+        a = self.started()
+        self.miner_reports(3250.0)                      # de miner meldt nog even 'draait'
+        a.stop()
+        self.net.workers = [self.mac()]
+        a.devices_tick()
+        v = a.status()["devices"]
+        self.assertIs(v["this"]["running"], False)
+        self.assertEqual(v["total_hs"], 2400.0)
+
+    def test_pool_kapot_umbrel_blijft_zichtbaar(self):
+        a = self.started()
+        self.miner_reports(3250.0)
+        self.net.fail.add("pool_miner")
+        self.assertFalse(a.devices_tick())
+        v = a.status()["devices"]
+        self.assertEqual(v["this"]["hashrate"], 3250.0)
+        self.assertEqual(v["others"], [])
+        self.assertIn("geen antwoord", v["error"])
+        self.assertEqual(a.next_devices, self.clock() + server.DEVICES_RETRY_S)
+        # Adres nog onbekend bij de pool: een gewone uitleg.
+        self.net.status = 404
+        a.devices_tick()
+        self.assertIn("kent dit adres nog niet", a.status()["devices"]["error"])
+
+    def test_oude_cijfers_worden_niet_als_actueel_getoond(self):
+        a = self.started()
+        self.net.workers = [self.mac()]
+        a.devices_tick()
+        self.net.fail.add("pool_miner")
+        self.clock.add(server.DEVICES_STALE_S + 60)
+        a.devices_tick()
+        v = a.status()["devices"]
+        self.assertIs(v["fresh"], False)
+        self.assertIs(v["others"][0]["active"], False)
+        self.assertIsNone(v["total_hs"])
+
+    def test_elke_vijf_minuten_en_meteen_na_een_nieuw_adres(self):
+        a = self.started()
+        a.devices_tick()
+        self.assertEqual(a.next_devices, self.clock() + server.DEVICES_EVERY_S)
+        self.net.workers = [self.mac()]
+        a.update_settings({"address": helpers.fake_address(seed=9)})
+        self.assertLessEqual(a.next_devices, self.clock())
+        # De cijfers van het vorige adres worden niet meer getoond.
+        self.assertEqual(a.status()["devices"]["others"], [])
+        self.assertIsNone(a.status()["devices"]["ts"])
+        a.update_settings({"threads": 3})               # geen nieuw adres: geen extra vraag
+        a.devices_tick()
+        self.assertEqual(a.next_devices, self.clock() + server.DEVICES_EVERY_S)
+        a.update_settings({"threads": 4})
+        self.assertEqual(a.next_devices, self.clock() + server.DEVICES_EVERY_S)
+
+    def test_niets_vragen_bij_een_andere_pool_of_zonder_adres(self):
+        a = self.app()
+        self.assertFalse(a.devices_tick())                # nog geen adres
+        self.assertNotIn("pool_miner", self.net.calls)
+        self.assertFalse(a.status()["devices"]["available"])
+        a.update_settings({"address": self.addr, "pool": "zmr.example.net:4444"})
+        self.assertFalse(a.devices_tick())
+        self.assertNotIn("pool_miner", self.net.calls)
+        v = a.status()["devices"]
+        self.assertFalse(v["available"])
+        self.assertEqual(v["others"], [])
+
+    def test_lus_vraagt_de_pool_op_tijd(self):
+        a = self.started()
+        self.net.workers = [self.mac()]
+        stop = threading.Event()
+        calls = []
+        orig = a.devices_tick
+        def tick():
+            calls.append(self.clock())
+            stop.set()
+            return orig()
+        a.devices_tick = tick
+        self.clock.add(server.FIRST_DEVICES_AFTER_S)
+        a.loop(stop)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(a.status()["devices"]["others"][0]["name"], "mac")
 
 
 class Kernen(unittest.TestCase):
