@@ -20,7 +20,7 @@ services:
       APP_PORT: 3838
 
   web:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.3.0
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.3.0@sha256:a3edd2a58d4efc049f18701c6e6043a992f209ac41c457c9679c30e6e204e211
     command: ["python3", "-I", "-u", "/app/server.py"]
     restart: on-failure
     stop_grace_period: 20s
@@ -45,7 +45,7 @@ services:
       - ${APP_DATA_DIR}/data/node:/node:ro
 
   miner:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.3.0
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.3.0@sha256:a3edd2a58d4efc049f18701c6e6043a992f209ac41c457c9679c30e6e204e211
     command: ["python3", "-I", "-u", "/app/minerd.py"]
     restart: on-failure
     stop_grace_period: 30s
@@ -78,7 +78,7 @@ services:
       - ${APP_DATA_DIR}/data/status:/status
 
   node:
-    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.3.0
+    image: ghcr.io/cryptocodes-labs/cryptocode-zecnero-miner:1.3.0@sha256:a3edd2a58d4efc049f18701c6e6043a992f209ac41c457c9679c30e6e204e211
     command: ["python3", "-I", "-u", "/app/noded.py"]
     restart: on-failure
     # zecnerod krijgt tijd om de database netjes te sluiten.
